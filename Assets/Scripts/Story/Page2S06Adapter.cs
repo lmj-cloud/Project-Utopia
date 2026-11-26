@@ -19,6 +19,7 @@ public class Page2S06Adapter : MonoBehaviour
     [SerializeField] private AudioSource ringing;
     [SerializeField] private UnityEngine.UI.Image traumaOverlay;
     [SerializeField] private PageTimelineSequence presentation;
+    [SerializeField] private Page2TraumaPerspective traumaPerspective;
     private float crowdVolume;
     private bool running;
     private bool sawPlaying;
@@ -67,6 +68,8 @@ public class Page2S06Adapter : MonoBehaviour
         if (crowd != null) crowdVolume = crowd.volume;
         // 원본 S06은 그대로 실행하고 Page2 전용 Track이 시청각 연출을 담당한다.
         if (presentation == null || !presentation.Begin()) { SequenceCancelled(); return; }
+        // Page2의 첫 신호탄 클립과 같은 시작 프레임에 1인칭 화면을 잡는다.
+        if (traumaPerspective != null) traumaPerspective.BeginImpact();
     }
 
     private void Update()
@@ -76,9 +79,17 @@ public class Page2S06Adapter : MonoBehaviour
         maximumTime = Math.Max(maximumTime, director.time);
     }
 
-    public void StarterShot() { if (running && SignalStep == 0) { SignalStep = 1; /* 오디오와 발화는 Page2 S06 Presentation Track */ } }
+    public void StarterShot()
+    {
+        if (!running || SignalStep != 0) return;
+        SignalStep = 1;
+    }
     public void BeginApproach() { if (running && SignalStep == 1) { SignalStep = 2;  } }
-    public void BriefHallucination() { if (running && SignalStep == 2) { SignalStep = 3;  } }
+    public void BriefHallucination()
+    {
+        if (!running || SignalStep != 2) return;
+        SignalStep = 3;
+    }
     public void DisruptBout() { if (running && SignalStep == 3) { SignalStep = 4; } }
     public void ShowSecondPlace() { if (running && SignalStep == 4) SignalStep = 5; }
 
@@ -100,6 +111,7 @@ public class Page2S06Adapter : MonoBehaviour
     public void SequenceCancelled()
     {
         if (!running) return;
+        if (traumaPerspective != null) traumaPerspective.Restore();
         Cleanup();
         Cancelled?.Invoke();
     }

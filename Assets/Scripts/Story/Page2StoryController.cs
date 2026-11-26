@@ -24,6 +24,7 @@ public class Page2StoryController : MonoBehaviour
     [SerializeField] private CinemachineCamera storyCamera;
     [SerializeField] private Page2S06Adapter trauma;
     [SerializeField] private Page2GlitchUI glitch;
+    [SerializeField] private Page2TraumaPerspective traumaPerspective;
     [SerializeField] private ScreenEffectController screenEffects;
     [SerializeField] private CanvasGroup blackOverlay;
     [SerializeField] private StoryProgress story;
@@ -227,7 +228,7 @@ public class Page2StoryController : MonoBehaviour
         if (!melee.TryBeginScriptedMmaVictim(this)) { Fail("입력 잠금과 스토리 피격 소유권이 일치하지 않습니다."); return; }
         SetStage(Page2Stage.GlitchStunned);
         glitchTimeline.Begin(true);
-        if (glitch != null) glitch.SetGlitch(true);
+        if (glitch != null) glitch.SetGlitch(false);
         // 전투 소유권과 Kevin의 체력 하한을 유지한 채 실제 추적·타격만 다시 허용한다.
         opponent.ReleaseExecution(this, TraumaPauseRequest);
         // Play(7)은 Glitch Timeline의 Signal로 연결한다.
@@ -269,6 +270,8 @@ public class Page2StoryController : MonoBehaviour
         }
 
         DefeatAnimationStarted = true;
+        // 체력 0 시점에 이명이 정점에 도달하고 기존 쓰러짐 클립 길이 동안 잦아든다.
+        if (traumaPerspective != null) traumaPerspective.BeginFall((float)motion.duration);
         DefeatAnimationStartedFrame = Time.frameCount;
         onPage2DefeatStarted.Invoke();
         onDefeatAnimationRequested.Invoke();
@@ -358,6 +361,8 @@ public class Page2StoryController : MonoBehaviour
         if (FadeStartedFrame < 0) { Fail("패배 Fade 시작을 확인하지 못했습니다."); yield break; }
         if (!defeatTimeline.Completed) { Fail("패배 Timeline 취소"); yield break; }
         if (BlackAlpha < .999f) { Fail("패배 화면이 완전히 검어지지 않았습니다."); yield break; }
+        // 다음 씬으로 넘기기 전에 완전 암전 아래에서 이 구간의 카메라·표시 소유권만 반환한다.
+        if (traumaPerspective != null) traumaPerspective.Restore();
         onPage2FadeCompleted.Invoke();
         // 패배가 빠르게 발생해도 이미 시작한 공식 발화를 다음 Scene 로딩으로 끊지 않는다.
         if (officialDialogue != null) while (officialDialogue.IsBusy) yield return null;
@@ -399,6 +404,7 @@ public class Page2StoryController : MonoBehaviour
 
     private void Fail(string reason)
     {
+        if (traumaPerspective != null) traumaPerspective.Restore();
         SetStage(Page2Stage.Failed);
         if (opponent != null) opponent.PauseForExecution(this, TraumaPauseRequest + 2);
         Debug.LogError("Page2 진행 중단: " + reason, this);
@@ -428,6 +434,7 @@ public class Page2StoryController : MonoBehaviour
 
     private void OnDisable()
     {
+        if (traumaPerspective != null) traumaPerspective.Restore();
         defeatPose = null;
         if (status != null) status.Died -= PlayerDied;
         if (opponentHealth != null) opponentHealth.Damaged -= KevinThresholdReached;
