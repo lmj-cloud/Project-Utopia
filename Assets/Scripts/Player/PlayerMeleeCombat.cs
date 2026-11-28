@@ -308,7 +308,8 @@ public class PlayerMeleeCombat : MonoBehaviour
                     if (mma) PlayMmaContact(true, point, normal);
                     continue;
                 }
-                if (enemy.TryTakeDamage(amount, hitbox != null ? hitbox.Part : EnemyHitPart.Body))
+                if (enemy.TryTakeDamage(amount, hitbox != null ? hitbox.Part : EnemyHitPart.Body, playerController,
+                    equipment != null ? equipment.CurrentKind : PlayerEquipmentKind.BareHands))
                 {
                     if (mma) PlayMmaContact(false, point, normal);
                     Succeeded?.Invoke(action, enemy);
@@ -520,7 +521,8 @@ public class PlayerMeleeCombat : MonoBehaviour
         if (assassinate && Vector3.Angle(-enemy.transform.forward, transform.position - enemy.transform.position) > assassinationBehindAngle * 0.5f) return;
         if (assassinate)
         {
-            if (enemy.TryTakeDamage(assassinationDamage, EnemyHitPart.Body)) Succeeded?.Invoke(DemoAction.Assassination, enemy);
+            if (enemy.TryTakeDamage(assassinationDamage, EnemyHitPart.Body, playerController,
+                equipment != null ? equipment.CurrentKind : PlayerEquipmentKind.BareHands)) Succeeded?.Invoke(DemoAction.Assassination, enemy);
         }
         else
         {

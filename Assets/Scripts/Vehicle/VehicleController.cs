@@ -45,6 +45,10 @@ public class VehicleController : MonoBehaviour
     private Rigidbody body;
     private PlayerController driver;
     private PlayerMovement driverMovement;
+    // 튜토리얼도 실제 운전 입력과 동일한 허용 조건을 읽는다.
+    public bool CanDrive => driver != null && driver.isActiveAndEnabled && driver.IsAlive &&
+        !driver.HasOtherControlLock(this) && driverCamera != null && !driverCamera.IsStoryFirstPerson &&
+        (dialogueUI == null || !dialogueUI.BlocksGameplay);
     private PlayerCameraController driverCamera;
     private CharacterController driverCollider;
     private Renderer[] driverRenderers;
@@ -136,8 +140,7 @@ public class VehicleController : MonoBehaviour
         steeringInput = 0f;
         isBraking = false;
         if (!IsOccupied) return;
-        bool canDrive = driver.isActiveAndEnabled && driver.IsAlive && !driver.HasOtherControlLock(this) &&
-            !driverCamera.IsStoryFirstPerson && (dialogueUI == null || !dialogueUI.BlocksGameplay);
+        bool canDrive = CanDrive;
         if (!canDrive)
         {
             isBraking = true;
@@ -150,7 +153,7 @@ public class VehicleController : MonoBehaviour
             if (keyboard.sKey.isPressed) throttle -= 1f;
             if (keyboard.aKey.isPressed) steeringInput -= 1f;
             if (keyboard.dKey.isPressed) steeringInput += 1f;
-            isBraking = keyboard.spaceKey.isPressed;
+            isBraking = keyboard.spaceKey.isPressed && !driver.ConsumesDialogueSpace;
             Key key = driver.InteractionKey;
             if (Time.frameCount > enteredFrame && key != Key.None && keyboard[key].wasPressedThisFrame)
             {

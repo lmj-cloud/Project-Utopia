@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.Playables;
@@ -8,6 +8,7 @@ public enum Page3Stage { Loading, S07Playing, WakeUp, MedicineTutorial, Medicine
 /// <summary>Page3는 같은 집의 기상·기존 약 사용·침대 대화·퇴장·운전을 기존 시스템에 연결한다.</summary>
 public class Page3StoryController : MonoBehaviour
 {
+    [SerializeField] private MissionController missions;
     [SerializeField] private PlayerController player;
     [SerializeField] private PlayerCameraController playerCamera;
     [SerializeField] private GameplayUI gameplayUI;
@@ -36,6 +37,7 @@ public class Page3StoryController : MonoBehaviour
     public bool WifeExitCompleted { get; private set; }
     public bool SonExitCompleted { get; private set; }
     public bool DaughterExitCompleted { get; private set; }
+    private bool drivingMissionStarted;
     private bool drivingDialogueStarted;
     private bool drivingDialogueCompleted;
     private bool completingAccident;
@@ -237,7 +239,7 @@ public class Page3StoryController : MonoBehaviour
         wife.enabled = true;
         while (!wife.CanStartDialogue) yield return null;
         wife.StartDialogue();
-        if (objective != null) objective.text = "Enter로 아내와의 대화를 진행하세요.";
+        if (objective != null) objective.text = "Space / 좌클릭으로 아내와의 대화를 진행하세요.";
         while (DialogueCompletionCount == 0) yield return null;
     }
 
@@ -277,7 +279,7 @@ public class Page3StoryController : MonoBehaviour
         Release();
         stage = Page3Stage.WalkToCarTutorial;
         vehicle.enabled = true;
-        tutorialBridge.BeginVehicleTutorial();
+        if (missions != null) missions.BeginMission("P3_Prepare");
     }
     private void ResumeSeatedPose()
     {
@@ -306,6 +308,16 @@ public class Page3StoryController : MonoBehaviour
         if (vehicle.IsOccupied && vehicle.Driver == player)
         {
             stage = Page3Stage.Driving;
+            if (!drivingMissionStarted)
+            {
+                drivingMissionStarted = true;
+                tutorialBridge.BeginVehicleTutorial();
+                if (missions != null)
+                {
+                    missions.ReportSingle("P3_Prepare");
+                    missions.BeginMission("P3_Drive");
+                }
+            }
             if (officialDialogue != null && !drivingDialogueStarted)
             {
                 drivingDialogueStarted = true;
@@ -335,10 +347,15 @@ public class Page3StoryController : MonoBehaviour
         playerCamera.AcquireTargetControl(this);
         gameplayUI.AcquireHidden(this);
     }
+    public void AccidentTriggerReached()
+    {
+        if (stage == Page3Stage.Driving && missions != null) missions.ReportSingle("P3_Drive");
+    }
     public void AccidentStarted()
     {
         if (!CanStartAccident || AccidentStartCount != 0) return;
         AccidentStartCount++;
+        if (missions != null) missions.ReportSingle("P3_Drive");
         stage = Page3Stage.S10Accident;
         Block();
         if (objective != null) objective.enabled = false;

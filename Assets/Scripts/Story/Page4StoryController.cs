@@ -8,13 +8,17 @@ public enum Page4Stage
 {
     Loading, HospitalIntro, DoctorDialogue, Blackout, PlayerAwakening, OfficerGreeting,
     OfficerWalkingToArmory, ArmoryArrival, RiflePickupTutorial, OfficerWalkingToRange,
-    RangeBriefing, FreePractice, S13Starting, S13Playing, DemoCompleted, Failed, CorridorWaiting, OfficerCutscene
+    RangeBriefing, FreePractice, S13Starting, S13Playing, DemoCompleted, Failed, CorridorWaiting, OfficerCutscene, TrainingReview, TimePassing
 }
 
 /// <summary>기존 플레이어·화면 효과·대화·튜토리얼을 Page4의 정상 완료 순서로 연결한다.</summary>
 public class Page4StoryController : MonoBehaviour
 {
     [SerializeField] private PlayerController player;
+    [SerializeField] private MissionController missions;
+    [SerializeField] private NPCDialogue trainingReview;
+    [SerializeField] private Transform exitView;
+    private bool reviewCompleted;
     [SerializeField] private PlayerCameraController playerCamera;
     [SerializeField] private GameplayUI gameplayUI;
     [SerializeField] private ScreenEffectController effects;
@@ -299,9 +303,10 @@ public class Page4StoryController : MonoBehaviour
     }
     public void TimelineRehabilitation()
     {
-        if (!Application.isPlaying) return;
+        if (!Application.isPlaying || stage != Page4Stage.TimePassing || BlackAlpha < .99f) return;
+        player.GetComponent<PlayerMovement>().Teleport(exitView.position, exitView.rotation);
+        playerCamera.SynchronizeDirection(exitView.rotation);
         onRehabilitationTimePassed.Invoke();
-        objective.text = "약 1개월 후";
     }
 
     private IEnumerator OfficialArmoryAndRange()
@@ -328,54 +333,100 @@ public class Page4StoryController : MonoBehaviour
         ArmoryArrivalCount++;
         Release();
         stage = Page4Stage.RiflePickupTutorial;
-        rifleTutorial.BeginTutorialFromStep(2);
-        objective.text = "보관함에서 무기를 획득하세요.";
+        missions.BeginMission("P4_Equipment");
         RefreshPickups();
-        while (rifleTutorial.StepNumber <= 3 ||
-            !player.GetComponent<PlayerEquipment>().HasOwnership(PlayerEquipmentKind.AssaultRifle) ||
-            !player.GetComponent<PlayerEquipment>().HasOwnership(PlayerEquipmentKind.Dagger))
-        {
-            if (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.WaitingForShow)
-                rifleTutorial.RequestShowCurrentTutorial();
-            yield return null;
-        }
+        while (!missions.IsCompleted("P4_Equipment")) yield return null;
         rangeGate.SetActive(false);
+        // 기존 근접 안내 대사를 이동 전에 재생하고, 장교는 플레이어 거리와 독립적으로 이동한다.
+        yield return Speak(rangeDialogue);
+        missions.BeginMission("P4_Follow");
         stage = Page4Stage.OfficerWalkingToRange;
-        objective.text = "장교를 따라 단검 훈련장으로 이동하세요.";
         yield return rangeWalkTimeline.Play();
-        if (!rangeWalkTimeline.Completed) { Fail("사격장 이동 Timeline 취소"); yield break; }
-        if (stage == Page4Stage.Failed) yield break;
-        // 같은 기존 튜토리얼에서 실제 단검 명중을 먼저 기다린다.
+        if (!rangeWalkTimeline.Completed) { Fail("근접 훈련장 이동 취소"); yield break; }
+        while (Vector3.Distance(player.transform.position, officer.position) > 4f) yield return null;
+        missions.ReportSingle("P4_Follow");
+        yield return Speak(equipmentDialogue);
         stage = Page4Stage.RangeBriefing;
         RangeTrainingEnabled = true;
-        while (rifleTutorial.StepNumber <= 4)
+        missions.BeginMission("P4_Melee");
+        rifleTutorial.BeginTutorialFromStep(1);
+        while (!missions.IsCompleted("P4_Melee")) yield return null;
+        if (rifleTutorial.CurrentStep != null && rifleTutorial.CurrentStep.action == DemoAction.Inspect)
         {
-            if (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.WaitingForShow)
-                rifleTutorial.RequestShowCurrentTutorial();
-            yield return null;
+            while (rifleTutorial.DisplayState != TutorialManager.TutorialDisplayState.Active) yield return null;
+            rifleTutorial.Report(DemoAction.Inspect, missions);
+            while (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.Hiding) yield return null;
         }
+        rifleTutorial.StopTutorial();
         RangeTrainingEnabled = false;
         stage = Page4Stage.OfficerWalkingToRange;
-        objective.text = "더 안쪽 사격장으로 이동하세요.";
-        if (gunRangeWalkTimeline == null) { Fail("사격장 동행 Timeline 연결 누락"); yield break; }
         yield return gunRangeWalkTimeline.Play();
-        if (!gunRangeWalkTimeline.Completed) { Fail("사격장 동행 Timeline 취소"); yield break; }
+        if (!gunRangeWalkTimeline.Completed) { Fail("사격장 이동 취소"); yield break; }
         gunRangeEscortCompleted = true;
-        while (!gunRangeEntered) yield return null;
+        while (Vector3.Distance(player.transform.position, officer.position) > 4f) yield return null;
+        gunRangeEntered = true;
         RangeArrivalCount++;
         stage = Page4Stage.RangeBriefing;
         yield return rangeDialogueTimeline.Play();
-        if (!rangeDialogueTimeline.Completed) { Fail("사격장 대화 Timeline 취소"); yield break; }
+        if (!rangeDialogueTimeline.Completed) { Fail("사격장 대화 취소"); yield break; }
         RangeTrainingEnabled = true;
-        objective.text = "안내에 따라 사격·재장전·단검 훈련을 진행하세요.";
-        while (rifleTutorial.StepNumber <= 7) yield return null;
-        // 단검 상체 공격은 Base 이동 위에서 재생된다. 자기 잠금을 걸기 전에 현재 요청의 완료를 기다린다.
-        PlayerCombatActions trainingCombat = player.GetComponent<PlayerCombatActions>();
-        while (trainingCombat != null && trainingCombat.IsRunning && trainingCombat.IsKnifeAction) yield return null;
-        // 훈련 완료 후 시간 경과·추가 대사 없이 기존 출입문 안내로 진행한다.
+        missions.BeginMission("P4_Firearms");
+        rifleTutorial.BeginTutorialFromStep(3);
+        while (!missions.IsCompleted("P4_Firearms")) yield return null;
+        // 훈련의 실제 처치 완료를 기존 TutorialManager 성공 보고로 연결한다.
+        if (rifleTutorial.CurrentStep != null && rifleTutorial.CurrentStep.action == DemoAction.Inspect)
+        {
+            while (rifleTutorial.DisplayState != TutorialManager.TutorialDisplayState.Active) yield return null;
+            rifleTutorial.Report(DemoAction.Inspect, missions);
+            while (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.Hiding) yield return null;
+        }
+        rifleTutorial.StopTutorial();
+        RangeTrainingEnabled = false;
+        stage = Page4Stage.TrainingReview;
+        missions.BeginMission("P4_Review");
+        reviewCompleted = false;
+        trainingReview.enabled = true;
+        while (!reviewCompleted) yield return null;
+        trainingReview.enabled = false;
+        yield return TrainingTimePassage();
+    }
+
+    public void TrainingReviewCompleted()
+    {
+        if (stage != Page4Stage.TrainingReview || reviewCompleted) return;
+        reviewCompleted = true;
+        missions.ReportSingle("P4_Review");
+    }
+
+    private IEnumerator TrainingTimePassage()
+    {
+        stage = Page4Stage.TimePassing;
+        Block();
+        if (!effects.TryAcquire(this)) { Fail("시간 경과 화면 효과 소유권 실패"); yield break; }
+        ownsEffects = true;
+        // 기존 재활 Timeline의 0.5초 암전 Signal에서만 출입문 시점으로 이동한다.
+        yield return rehabilitationTimeline.Play();
+        if (!rehabilitationTimeline.Completed) { Fail("시간 경과 Timeline 취소"); yield break; }
+        subtitle.enabled = true;
+        subtitle.text = "";
+        const string caption = "몇 달 뒤...";
+        for (int i = 1; i <= caption.Length; i++)
+        {
+            subtitle.text = caption.Substring(0, i);
+            yield return new WaitForSeconds(.12f);
+        }
+        yield return new WaitForSeconds(.8f);
+        yield return effects.Fade(Color.black, 1f);
+        subtitle.text = "";
+        yield return officialDialogue.Play(14, true, 4, 1, this, DialogueProgressMode.Manual);
+        if (!officialDialogue.LastCompleted) { Fail("시간 경과 독백 취소"); yield break; }
+        yield return effects.Fade(Color.black, 0f);
+        effects.Release(this);
+        ownsEffects = false;
         RangeBriefingCompleted = true;
         stage = Page4Stage.FreePractice;
-        objective.text = "벙커 출입문으로 이동하세요.";
+        Release();
+        missions.BeginMission("P4_Exit");
     }
     public void GunRangeArrived()
     {
@@ -428,8 +479,7 @@ public class Page4StoryController : MonoBehaviour
     {
         PlayerEquipment equipment = player.GetComponent<PlayerEquipment>();
         RefreshPickup(riflePickup, equipment.HasOwnership(PlayerEquipmentKind.AssaultRifle));
-        // Page4 권총은 전시용이다. 모델은 남기고 상호작용을 계속 차단한다.
-        if (pistolPickup != null) pistolPickup.enabled = false;
+        RefreshPickup(pistolPickup, equipment.HasOwnership(PlayerEquipmentKind.Pistol));
         RefreshPickup(knifePickup, equipment.HasOwnership(PlayerEquipmentKind.Dagger));
     }
     private void RefreshPickup(InteractableObject pickup, bool owned)
@@ -463,6 +513,7 @@ public class Page4StoryController : MonoBehaviour
             if (rifleTutorial.DisplayState != TutorialManager.TutorialDisplayState.Hiding) return false;
         }
         stage = Page4Stage.S13Starting;
+        missions.ReportSingle("P4_Exit");
         WeaponAssaultRifle weapon = player.GetComponent<PlayerEquipment>().CurrentWeapon;
         if (weapon != null) weapon.CancelWeaponActions();
         player.GetComponent<PlayerMeleeCombat>().CancelActions();
@@ -476,7 +527,7 @@ public class Page4StoryController : MonoBehaviour
     {
         // Hide가 시작된 프레임에 패널을 끄면 기존 UI의 완료 검사가 실패한다.
         while (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.Hiding) yield return null;
-        if (!rifleTutorial.IsCompleted) { Fail("출입문 안내 완료 실패"); yield break; }
+        if (!RangeBriefingCompleted) { Fail("훈련 완료 조건 누락"); yield break; }
         gameplayUI.AcquireHidden(this);
     }
     public void S13Started()

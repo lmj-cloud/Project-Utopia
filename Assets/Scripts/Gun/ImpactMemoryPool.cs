@@ -54,6 +54,22 @@ public class ImpactMemoryPool : MonoBehaviour
         }
     }
 
+    /// <summary>확정된 표적 피격에 전용 프리팹을 사용하고 표면 바깥에서 재생한다.</summary>
+    public void SpawnTargetImpact(RaycastHit hit, GameObject prefab, float minimumSurfaceOffset)
+    {
+        if (!isActiveAndEnabled || hit.collider == null || prefab == null) return;
+
+        if (!targetPools.TryGetValue(prefab, out MemoryPool pool))
+        {
+            if (prefab.GetComponent<Impact>() == null || prefab.GetComponent<ParticleSystem>() == null) return;
+            pool = new MemoryPool(prefab);
+            targetPools.Add(prefab, pool);
+        }
+
+        float offset = Mathf.Max(0f, Mathf.Max(surfaceOffset, minimumSurfaceOffset));
+        SpawnFromPool(pool, hit.point + hit.normal * offset, Quaternion.LookRotation(hit.normal));
+    }
+
     /// <summary>무기가 제거될 때 이 컴포넌트가 소유한 Target 효과 풀을 정리한다.</summary>
     private void OnDestroy()
     {
@@ -71,11 +87,14 @@ public class ImpactMemoryPool : MonoBehaviour
     {
         int index = (int)type;
         if (!isActiveAndEnabled || memoryPool == null || index < 0 || index >= memoryPool.Length || memoryPool[index] == null) return;
-        MemoryPool pool = memoryPool[index];
+        SpawnFromPool(memoryPool[index], position, rotation);
+    }
+
+    private void SpawnFromPool(MemoryPool pool, Vector3 position, Quaternion rotation)
+    {
         GameObject item = pool.ActivatePoolItem();
         if (item == null) return;
-        item.transform.position = position;
-        item.transform.rotation = rotation;
+        item.transform.SetPositionAndRotation(position, rotation);
         Impact impact = item.GetComponent<Impact>();
         if (impact == null) { pool.DeactivatePoolItem(item); return; }
         impact.Setup(pool);

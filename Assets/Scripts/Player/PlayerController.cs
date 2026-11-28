@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Unity.Cinemachine;
 using Unity.VisualScripting;
@@ -64,6 +64,7 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private InventoryUI inventoryUI;
     [SerializeField] private StoryProgress storyProgress;
     [SerializeField] private GameplayUI gameplayUI;
+    [SerializeField] private Page3MedicineNotice medicineNotice;
 
     [Header("Quick Slot Wheel")]
     [SerializeField] private QuickSlotWheelUI quickSlotWheel;
@@ -107,7 +108,9 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private bool allowWeapons = true;
     [SerializeField] private bool allowMelee = true;
     [SerializeField] private bool allowEquipmentChanges = true;
-    public bool CanUseWeapons => CanControlPlayer && allowWeapons;
+    private bool CanSelectCombatWeapon => CanControlPlayer && allowWeapons && !DialogueConsumesActionInput;
+    private bool IsDrawingEquipment => equipment != null && equipment.IsDrawingEquipment;
+    public bool CanUseWeapons => CanSelectCombatWeapon && !IsDrawingEquipment;
     public bool CanChangeEquipment => CanControlPlayer && allowEquipmentChanges && mmaCombatOwner == null &&
         (playerAnimator == null || !playerAnimator.IsHitReacting);
     [Header("MMA 행동 권한 (다른 장비에는 적용하지 않음)")]
@@ -116,7 +119,7 @@ public class PlayerController : MonoBehaviour
     private PlayerEquipmentKind equipmentBeforeMma;
     public bool IsMmaCombatActive { get { return mmaCombatOwner != null; } }
     public bool CanUseMma { get { return CanControlPlayer && allowMelee && (mmaCombatOwner != null || allowMmaOutsideCombat); } }
-    public bool CanUseMelee => CanControlPlayer && allowMelee &&
+    public bool CanUseMelee => CanControlPlayer && allowMelee && !DialogueConsumesActionInput && !IsDrawingEquipment &&
         (playerAnimator == null || !playerAnimator.IsHitReacting) &&
         (equipment == null || (equipment.CurrentKind != PlayerEquipmentKind.Gloves && equipment.CurrentKind != PlayerEquipmentKind.BareHands) || mmaCombatOwner != null || allowMmaOutsideCombat);
 
@@ -177,6 +180,7 @@ public class PlayerController : MonoBehaviour
     private bool canMove = true;
     private bool isAiming;
     private Vector2 animationInput;
+    private bool isPistolAimDirectionReversing;
     [SerializeField, Min(0f)] private float fireFacingHold = 0.3f;
     [SerializeField, Min(1f)] private float firearmTurnSpeed = 540f;
     private float fireFacingUntil;
@@ -184,7 +188,7 @@ public class PlayerController : MonoBehaviour
     // 우클릭 조준은 기존 입력 상태로 유지하고, 총기 자세만 좌클릭과 공유한다.
     public bool CharacterAimActive => CanUseWeapons && weapon != null &&
         (IsAiming || Time.time < fireFacingUntil ||
-         (Mouse.current != null && Mouse.current.leftButton.isPressed));
+         (!suppressNoticeMouse && Mouse.current != null && Mouse.current.leftButton.isPressed));
     // 입력을 잠근 소유자 집합. 자기 소유자만 제거해야 다른 컷신 잠금이 유지된다.
     private readonly HashSet<Object> controlLocks = new();
 
@@ -223,6 +227,34 @@ public class PlayerController : MonoBehaviour
         equipment.CurrentWeapon == weapon && weapon.isActiveAndEnabled && !weapon.IsReloading;
     public bool WantsPistolAimCorrection => CanApplyPistolAim && CharacterAimActive;
     public bool WantsRifleAimCorrection => CanApplyRifleAim && CharacterAimActive;
+    private bool suppressDialogueMouse;
+    private bool suppressDialogueSpace;
+    private bool suppressNoticeMouse;
+    private bool suppressNoticeSpace;
+    private bool waitForNoticeMouseRelease;
+    private bool waitForNoticeSpaceRelease;
+    // 동행 대화는 이동을 유지하되 진행 입력이 공격·점프로 전달되지 않게 한다.
+    private bool DialogueConsumesActionInput => suppressDialogueMouse || suppressDialogueSpace || HasDialogueAdvanceInput ||
+        (dialogueUI != null && (dialogueUI.BlocksGameplay ||
+            dialogueUI.WasBlockingClosedThisFrame || dialogueUI.WasManualClosedThisFrame));
+
+    // 비차단 Manual은 일반 조작을 허용하되 실제 진행 키를 사용하는 프레임만 소비한다.
+    private bool HasDialogueAdvanceInput
+    {
+        get
+        {
+            if (dialogueUI == null || !dialogueUI.CanReceiveAdvanceInput) return false;
+            Mouse mouse = Mouse.current;
+            Keyboard keyboard = Keyboard.current;
+            return (!suppressNoticeMouse && mouse != null && (mouse.leftButton.isPressed || mouse.leftButton.wasPressedThisFrame)) ||
+                (!suppressNoticeSpace && keyboard != null && (keyboard.spaceKey.isPressed || keyboard.spaceKey.wasPressedThisFrame));
+        }
+    }
+
+    // 차량의 Space 브레이크와 수동 대화 진행이 같은 입력을 중복 사용하지 않게 한다.
+    public bool ConsumesDialogueSpace => suppressNoticeSpace || suppressDialogueSpace || (dialogueUI != null &&
+        (dialogueUI.CanReceiveAdvanceInput || dialogueUI.WasManualClosedThisFrame));
+
     public bool CanControlPlayer => isActiveAndEnabled && canMove && controlLocks.Count == 0 &&
         playerStatus != null && !playerStatus.IsDead &&
         !(cameraController != null && cameraController.IsStoryFirstPerson) &&
@@ -285,9 +317,22 @@ public class PlayerController : MonoBehaviour
     private void Update()
     {
         mmaCombatStance = false;
+        Keyboard keyboard = Keyboard.current;
+        Mouse mouse = Mouse.current;
+        if (HandleMedicineNoticeInput(keyboard, mouse))
+        {
+            BlockControl();
+            return;
+        }
+
+        // 수동 진행 또는 차단 대화에서 쓴 입력만 해제까지 소비한다. 비차단 Auto는 입력을 빼앗지 않는다.
+        suppressDialogueMouse = !suppressNoticeMouse && mouse != null && mouse.leftButton.isPressed &&
+            (suppressDialogueMouse || (dialogueUI != null && (dialogueUI.CanReceiveAdvanceInput || dialogueUI.BlocksGameplay)));
+        suppressDialogueSpace = !suppressNoticeSpace && keyboard != null && keyboard.spaceKey.isPressed &&
+            (suppressDialogueSpace || (dialogueUI != null && (dialogueUI.CanReceiveAdvanceInput || dialogueUI.BlocksGameplay)));
         // 잠금 중에도 해제는 전달한다. 공격 실행은 아래의 기존 MMA 권한 검사를 통과해야 한다.
         if (combatActions != null)
-            combatActions.SetMmaAttackHeld(Mouse.current != null && Mouse.current.leftButton.isPressed);
+            combatActions.SetMmaAttackHeld(!suppressNoticeMouse && !DialogueConsumesActionInput && mouse != null && mouse.leftButton.isPressed);
         // 휠이 가진 잠금 때문에 일반 입력 검사에서 조기 반환되기 전에 해제·취소를 처리한다.
         if (HandleQuickSlotInput())
         {
@@ -303,18 +348,23 @@ public class PlayerController : MonoBehaviour
         }
 
         if (gameplayUI != null && gameplayUI.IsDemoEndVisible) { BlockControl(); return; }
-        Keyboard keyboard = Keyboard.current;
 
         // Timeline에서 띄운 대사도 진행할 수 있도록, 대사 입력을 먼저 처리한다.
-        if (dialogueUI != null && dialogueUI.IsOpen)
+        if (dialogueUI != null && dialogueUI.CanReceiveAdvanceInput)
         {
+            bool canReadSpace = !suppressNoticeSpace && keyboard != null;
+            bool canReadMouse = !suppressNoticeMouse && mouse != null;
+            bool spaceHeld = canReadSpace && keyboard.spaceKey.isPressed;
+            bool mouseHeld = canReadMouse && mouse.leftButton.isPressed;
             dialogueUI.SetAdvanceInput(
-                keyboard != null && keyboard.enterKey.wasPressedThisFrame,
-                keyboard != null && keyboard.enterKey.isPressed,
-                keyboard != null && keyboard.enterKey.wasReleasedThisFrame);
-            // 코치·동행 대사도 같은 UI로 진행하되 기존 게임플레이 입력은 유지한다.
-            if (dialogueUI.BlocksGameplay) { BlockControl(); return; }
+                (canReadSpace && keyboard.spaceKey.wasPressedThisFrame) ||
+                (canReadMouse && mouse.leftButton.wasPressedThisFrame),
+                spaceHeld || mouseHeld,
+                !spaceHeld && !mouseHeld && ((canReadSpace && keyboard.spaceKey.wasReleasedThisFrame) ||
+                (canReadMouse && mouse.leftButton.wasReleasedThisFrame)));
         }
+        // 자동 컷씬도 blockInput이 true이면 기존 이동·시점·전투 잠금을 유지한다.
+        if (dialogueUI != null && dialogueUI.BlocksGameplay) { BlockControl(); return; }
 
         if (!canMove || controlLocks.Count > 0 || (cameraController != null && cameraController.IsStoryFirstPerson) ||
             (dialogueUI != null && dialogueUI.WasBlockingClosedThisFrame) ||
@@ -327,12 +377,14 @@ public class PlayerController : MonoBehaviour
         if (inventoryUI != null && inventoryUI.IsOpen)
         {
             BlockControl();
-            if (keyboard != null && (keyboard.tabKey.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame))
+            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
                 inventoryUI.Close();
+            else if (keyboard != null && keyboard.tabKey.wasPressedThisFrame)
+                inventoryUI.Toggle();
             return;
         }
 
-        if (keyboard != null && keyboard.tabKey.wasPressedThisFrame && inventoryUI != null)
+        if (keyboard != null && keyboard.tabKey.wasPressedThisFrame && inventoryUI != null && !IsMmaCombatActive)
         {
             inventoryUI.Open();
             BlockControl();
@@ -358,14 +410,14 @@ public class PlayerController : MonoBehaviour
         {
             if (keyboard.digit1Key.wasPressedThisFrame) equipment.Equip(WeaponName.AssaultRifle);
             else if (keyboard.digit2Key.wasPressedThisFrame) equipment.Equip(WeaponName.Pistol);
-            else if (enableKnifeCombat && !IsMmaCombatActive && CanUseWeapons && keyboard.digit3Key.wasPressedThisFrame) equipment.EquipDagger();
+            else if (enableKnifeCombat && !IsMmaCombatActive && CanSelectCombatWeapon && keyboard.digit3Key.wasPressedThisFrame) equipment.EquipDagger();
             else if (Pressed(keyboard, daggerKey)) equipment.EquipDagger();
             else if (Pressed(keyboard, glovesKey)) equipment.EquipGloves();
             else if (Pressed(keyboard, bareHandsKey)) equipment.EquipBareHands();
         }
         UpdateCameraInput();
-        Vector2 input = GetMoveInput();
         playerMovement.SetCrouching(keyboard != null && keyboard.leftCtrlKey.isPressed);
+        Vector2 input = GetMoveInput();
         UpdateJump();
         if (playerInventory != null && Mouse.current != null && (itemUse == null || !itemUse.IsUsing) &&
             (gameplayUI == null || !gameplayUI.IsDemoEndVisible))
@@ -393,19 +445,19 @@ public class PlayerController : MonoBehaviour
                     // 클릭과 누르기 반복 모두 같은 1칸 버퍼와 요청 번호를 사용한다.
                     if (combatActions != null && combatActions.UsesDirectionalInput)
                     {
-                        if (Mouse.current.leftButton.wasPressedThisFrame) combatActions.TryMmaComboAttack();
+                        if (!suppressNoticeMouse && Mouse.current.leftButton.wasPressedThisFrame) combatActions.TryMmaComboAttack();
                         combatActions.TryMmaHeldAttack();
                     }
                 }
                 else if (enableKnifeCombat && equipment.CurrentKind == PlayerEquipmentKind.Dagger)
                 {
                     // 유지 입력은 재공격으로 취급하지 않는다. 우클릭은 전술 이동 전용이다.
-                    if (Mouse.current.leftButton.wasPressedThisFrame && combatActions != null) combatActions.TryKnifeComboAttack();
+                    if (!suppressNoticeMouse && Mouse.current.leftButton.wasPressedThisFrame && combatActions != null) combatActions.TryKnifeComboAttack();
                 }
                 else
                 {
                     if (Mouse.current.rightButton.wasPressedThisFrame) melee.TryStrongAttack();
-                    else if (Mouse.current.leftButton.wasPressedThisFrame) melee.TryAttack();
+                    else if (!suppressNoticeMouse && Mouse.current.leftButton.wasPressedThisFrame) melee.TryAttack();
                 }
             }
             if (mma && Pressed(keyboard, grabKey)) melee.TryGrab(false);
@@ -424,12 +476,40 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    private bool HandleMedicineNoticeInput(Keyboard keyboard, Mouse mouse)
+    {
+        if (medicineNotice == null) return false;
+
+        // 확인 입력의 해제 프레임도 소비하되, 다음 누름은 버튼별로 다시 받을 수 있다.
+        bool mouseHeld = mouse != null && mouse.leftButton.isPressed;
+        bool spaceHeld = keyboard != null && keyboard.spaceKey.isPressed;
+        suppressNoticeMouse = waitForNoticeMouseRelease;
+        suppressNoticeSpace = waitForNoticeSpaceRelease;
+        if (!mouseHeld || mouse.leftButton.wasReleasedThisFrame) waitForNoticeMouseRelease = false;
+        if (!spaceHeld || keyboard.spaceKey.wasReleasedThisFrame) waitForNoticeSpaceRelease = false;
+        medicineNotice.UpdatePointerShield(suppressNoticeMouse);
+        if (!medicineNotice.IsOpen) return false;
+        if (!medicineNotice.CanReadConfirmation) return true;
+
+        bool mousePressed = mouse != null && mouse.leftButton.wasPressedThisFrame;
+        bool spacePressed = keyboard != null && keyboard.spaceKey.wasPressedThisFrame;
+        if (!mousePressed && !spacePressed) return true;
+
+        suppressNoticeMouse = mousePressed || mouseHeld;
+        suppressNoticeSpace = spacePressed || spaceHeld;
+        waitForNoticeMouseRelease = mouseHeld;
+        waitForNoticeSpaceRelease = spaceHeld;
+        medicineNotice.Confirm();
+        return true;
+    }
+
     /// <summary>
     /// 휠 소유 잠금 이외의 UI·컷신·차량·사망 상태가 생기면 선택을 취소한다.
     /// </summary>
     public bool CanKeepQuickSlotOpen(QuickSlotWheelUI owner)
     {
-        return owner != null && isActiveAndEnabled && canMove && IsAlive && !HasOtherControlLock(owner) &&
+        return owner != null && isActiveAndEnabled && canMove && IsAlive && !IsMmaCombatActive && !HasOtherControlLock(owner) &&
+            !DialogueConsumesActionInput &&
             !(cameraController != null && cameraController.IsStoryFirstPerson) &&
             !(dialogueUI != null && (dialogueUI.BlocksGameplay || dialogueUI.WasBlockingClosedThisFrame)) &&
             !(inventoryUI != null && (inventoryUI.IsOpen || inventoryUI.WasClosedThisFrame)) &&
@@ -459,7 +539,7 @@ public class PlayerController : MonoBehaviour
             else
             {
                 quickSlotWheel.UpdatePointer(mouse.position.ReadValue());
-                if (mouse.leftButton.wasPressedThisFrame || !keyboard[quickSlotKey].isPressed)
+                if ((!suppressNoticeMouse && mouse.leftButton.wasPressedThisFrame) || !keyboard[quickSlotKey].isPressed)
                     quickSlotWheel.ConfirmAndClose(itemUse);
             }
             suppressQuickSlotMouse = mouse != null && mouse.leftButton.isPressed;
@@ -496,8 +576,9 @@ public class PlayerController : MonoBehaviour
         playerMovement.TargetSpeed = playerStatus.WalkSpeed;
         if (CharacterAimActive || IsMmaCombatStance || IsKnifeCombatStance)
         {
-            // 조준은 기존 걷기 속도를 사용한다. Shift의 스태미나 검사도 실행하지 않는다.
-            playerMovement.LimitHorizontalSpeed(playerStatus.WalkSpeed);
+            // Page4 권총 우클릭은 기존 이동 감속으로 걷기 속도에 도달한다. 조준 중에는 Shift를 검사하지 않는다.
+            bool usePistolDeceleration = IsAiming && playerAnimator != null && playerAnimator.UsesStandingPistolLowReady();
+            if (!usePistolDeceleration) playerMovement.LimitHorizontalSpeed(playerStatus.WalkSpeed);
             return;
         }
         bool wantsToSprint = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
@@ -513,6 +594,9 @@ public class PlayerController : MonoBehaviour
     {
         Vector3 moveDirection = cameraController.GetMoveDirection(input);
         playerMovement.MoveTo(moveDirection);
+        bool usePistolAimDirectionBlend = IsAiming && cameraController.IsThirdPerson &&
+            playerAnimator != null && playerAnimator.UsesStandingPistolLowReady();
+        if (!usePistolAimDirectionBlend) isPistolAimDirectionReversing = false;
         if (combatActions != null && combatActions.HasMmaAttackFacing && CanUseMma)
         {
             // 한 공격의 정렬 방향은 모션이 끝날 때까지 유지한다. 카메라 자체는 계속 자유롭게 움직인다.
@@ -522,24 +606,33 @@ public class PlayerController : MonoBehaviour
             playerMovement.SetCombatFacingDirection(MmaCameraForward, mmaFacingTurnSpeed);
         else if (cameraController.IsThirdPerson && CharacterAimActive)
             playerMovement.SetCombatFacingDirection(cameraController.Forward, firearmTurnSpeed);
+        else if (cameraController.IsThirdPerson && playerMovement.IsCrouching && weapon != null &&
+            weapon.WeaponName == WeaponName.AssaultRifle)
+            playerMovement.SetTravelFacingDirection(moveDirection);
+        // 일반 앉기에서도 시선과 이동을 분리해야 옆걸음과 뒷걸음을 사용할 수 있다.
+        else if (cameraController.IsThirdPerson && playerMovement.IsCrouching)
+            playerMovement.SetFacingDirection(cameraController.Forward, false);
         else if (cameraController.IsThirdPerson && !isAiming)
             playerMovement.SetFacingDirection(moveDirection, false);
         else
             playerMovement.SetFacingDirection(cameraController.Forward, true);
 
-        if (playerAnimator != null && UsesLocalMovementAnimation())
+        if (playerAnimator != null && !playerMovement.IsCrouching && UsesLocalMovementAnimation())
         {
             // 요청 방향 대신 실제 수평 속도를 현재 몸의 로컬 축으로 변환한다.
             Vector3 localMove = Quaternion.Inverse(transform.rotation) * playerMovement.HorizontalVelocity;
             localMove = Vector3.ClampMagnitude(localMove / Mathf.Max(0.01f, playerStatus.WalkSpeed), 1f);
             // 물리 이동은 단위 원으로 정규화한다. Tree의 대각선 (±1,±1)에만 좌표를 맞춘다.
-            if (IsKnifeCombatStance)
+            if (IsKnifeCombatStance || CharacterAimActive)
             {
                 float amount = localMove.magnitude;
                 float largest = Mathf.Max(Mathf.Abs(localMove.x), Mathf.Abs(localMove.z));
                 if (largest > .0001f) localMove = localMove / largest * amount;
             }
-            float maxDelta = animationChangedSecond * Time.deltaTime;
+            float animationRate = animationChangedSecond;
+            if (usePistolAimDirectionBlend)
+                animationRate = GetPistolAimDirectionRate(new Vector2(localMove.x, localMove.z));
+            float maxDelta = animationRate * Time.deltaTime;
             animationInput.x = Mathf.MoveTowards(animationInput.x, localMove.x, maxDelta);
             animationInput.y = Mathf.MoveTowards(animationInput.y, localMove.z, maxDelta);
             playerAnimator.MoveHorizontal = animationInput.x;
@@ -547,12 +640,27 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    private float GetPistolAimDirectionRate(Vector2 target)
+    {
+        if (target.sqrMagnitude < .20f || (target - animationInput).sqrMagnitude <= .01f)
+        {
+            isPistolAimDirectionReversing = false;
+            return animationChangedSecond;
+        }
+
+        // 실제 이동이 급반전하면 중심을 지나 새 방향에 가까워질 때까지 같은 속도로 보간한다.
+        if (animationInput.sqrMagnitude >= .20f && Vector2.Dot(animationInput.normalized, target.normalized) <= -.7071f)
+            isPistolAimDirectionReversing = true;
+
+        return isPistolAimDirectionReversing ? Mathf.Max(animationChangedSecond, 10f) : animationChangedSecond;
+    }
+
     /// <summary>
     /// 점프 키의 이번 프레임 입력을 이동 담당자에게 전달한다.
     /// </summary>
     private void UpdateJump()
     {
-        if(Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
+        if (!suppressNoticeSpace && !DialogueConsumesActionInput && Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
             playerMovement.Jump();
     }
 
@@ -571,8 +679,8 @@ public class PlayerController : MonoBehaviour
             if (keyboard.sKey.isPressed) vertical -= 1f;
             if (keyboard.wKey.isPressed) vertical += 1f;
         }
-        // 방향 이동은 UpdateMove에서 몸의 기준 방향으로 변환한 뒤 한 번만 보간한다.
-        if (playerAnimator != null && UsesLocalMovementAnimation())
+        // 앉기와 전투 방향 이동은 실제 속도 기준으로 별도 갱신한다.
+        if (playerAnimator != null && (playerMovement.IsCrouching || UsesLocalMovementAnimation()))
             return new Vector2(horizontal, vertical);
         float maxDelta = animationChangedSecond * Time.deltaTime;
         animationInput.x = Mathf.MoveTowards(animationInput.x, horizontal, maxDelta);
@@ -588,7 +696,7 @@ public class PlayerController : MonoBehaviour
     private bool UsesLocalMovementAnimation()
     {
         return playerAnimator.UsesMmaCombatLocomotion || IsKnifeCombatStance ||
-            (CharacterAimActive && equipment != null && equipment.CurrentKind == PlayerEquipmentKind.AssaultRifle);
+            (CharacterAimActive && equipment != null && !equipment.IsMelee);
     }
 
     /// <summary>
@@ -600,13 +708,14 @@ public class PlayerController : MonoBehaviour
         if (!CanUseWeapons) { weapon.CancelWeaponActions(); return; }
         if (Mouse.current != null)
         {
-            if (Mouse.current.leftButton.wasPressedThisFrame)
+            if (!suppressNoticeMouse && Mouse.current.leftButton.wasPressedThisFrame)
             {
                 // 연타가 발사 간격에 걸려도 다음 유효 발사까지 몸 방향은 계속 추적한다.
                 fireFacingUntil = Time.time + fireFacingHold;
                 weapon.StartWeaponAction();
             }
-            else if (Mouse.current.leftButton.wasReleasedThisFrame) weapon.StopWeaponAction();
+            // 한 프레임에 누름과 해제가 함께 들어오면 첫 발만 처리한 뒤 연사를 멈춘다.
+            if (suppressNoticeMouse || !Mouse.current.leftButton.isPressed) weapon.StopWeaponAction();
         }
         else weapon.StopWeaponAction();
         if (Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
@@ -634,6 +743,7 @@ public class PlayerController : MonoBehaviour
         isAiming = false;
         fireFacingUntil = 0f;
         animationInput = Vector2.zero;
+        rifleCrouchWalkWeight = 0f;
         if (playerMovement != null) playerMovement.Stop();
         if (weapon != null) weapon.CancelWeaponActions();
         if (melee != null) melee.CancelActions();
@@ -643,6 +753,8 @@ public class PlayerController : MonoBehaviour
             playerAnimator.MoveHorizontal = 0f;
             playerAnimator.MoveVertical = 0f;
             playerAnimator.CurrentSpeed = 0f;
+            playerAnimator.SetRifleCrouchWalkWeight(0f);
+            playerAnimator.SetCrouchPlayback(0f, 0f);
             playerAnimator.OnAiming(false);
         }
     }
@@ -664,7 +776,94 @@ public class PlayerController : MonoBehaviour
         if (playerAnimator != null && playerMovement != null && canMove && controlLocks.Count == 0)
         {
             playerAnimator.CurrentSpeed = CanControlPlayer ? playerMovement.HorizontalVelocity.magnitude : 0f;
+            if (CanControlPlayer && playerMovement.IsCrouching) UpdateCrouchAnimation();
+            else rifleCrouchWalkWeight = 0f;
         }
+    }
+
+    private float rifleCrouchWalkWeight;
+
+    private void UpdateCrouchAnimation()
+    {
+        // 이번 프레임의 이동과 충돌 처리 후 속도를 몸의 로컬 축으로 변환한다.
+        Vector3 localVelocity = Quaternion.Inverse(transform.rotation) * playerMovement.HorizontalVelocity;
+        Vector2 direction = new Vector2(localVelocity.x, localVelocity.z);
+        float speed = direction.magnitude;
+        float crouchMovementSpeed = playerMovement.CrouchMovementSpeed;
+        // 거의 멈췄을 때만 Idle을 섞고, 저속 이동에서는 걷기 주기 자체를 늦춘다.
+        float idleBlendSpeed = Mathf.Min(crouchMovementSpeed, 0.05f);
+        Vector2 target = Vector2.zero;
+        if (speed > 0.0001f && idleBlendSpeed > 0f)
+        {
+            // 물리 이동은 단위 원을 유지하고 Blend Tree에서만 대각선을 (±1, ±1)로 맞춘다.
+            float largestAxis = Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
+            float amount = Mathf.Clamp01(speed / idleBlendSpeed);
+            target = direction / largestAxis * amount;
+        }
+
+        if (weapon != null && weapon.WeaponName == WeaponName.AssaultRifle)
+        {
+            UpdateRifleCrouchBlend(target, speed);
+            return;
+        }
+        rifleCrouchWalkWeight = 0f;
+
+        // 방향과 이동량을 분리해야 정반대 방향으로 바꿀 때 달리는 중간에 Idle이 섞이지 않는다.
+        const float crouchBlendTime = 0.1f;
+        float maxDelta = Time.deltaTime / crouchBlendTime;
+        if (target != Vector2.zero && animationInput != Vector2.zero)
+        {
+            float oldDirection = Mathf.Atan2(animationInput.x, animationInput.y) * Mathf.Rad2Deg;
+            float newDirection = Mathf.Atan2(target.x, target.y) * Mathf.Rad2Deg;
+            float angle = Mathf.MoveTowardsAngle(oldDirection, newDirection, 180f * maxDelta) * Mathf.Deg2Rad;
+            Vector2 directionOnBlendTree = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle));
+            float currentAmount = Mathf.Max(Mathf.Abs(animationInput.x), Mathf.Abs(animationInput.y));
+            float targetAmount = Mathf.Max(Mathf.Abs(target.x), Mathf.Abs(target.y));
+            float nextAmount = Mathf.MoveTowards(currentAmount, targetAmount, maxDelta);
+            float largestDirectionAxis = Mathf.Max(Mathf.Abs(directionOnBlendTree.x), Mathf.Abs(directionOnBlendTree.y));
+            animationInput = directionOnBlendTree * (nextAmount / largestDirectionAxis);
+        }
+        else
+        {
+            animationInput = Vector2.MoveTowards(animationInput, target, maxDelta);
+        }
+        playerAnimator.MoveHorizontal = animationInput.x;
+        playerAnimator.MoveVertical = animationInput.y;
+        float walkBlendAmount = Mathf.Max(Mathf.Abs(animationInput.x), Mathf.Abs(animationInput.y));
+        playerAnimator.SetCrouchPlayback(speed, walkBlendAmount);
+    }
+
+    private void UpdateRifleCrouchBlend(Vector2 target, float actualSpeed)
+    {
+        const float startBlendTime = 0.18f;
+        const float stopBlendTime = 0.22f;
+        const float reversalBlendTime = 0.15f;
+        float targetWeight = Mathf.Max(Mathf.Abs(target.x), Mathf.Abs(target.y));
+        bool hasPreviousDirection = rifleCrouchWalkWeight > 0f && animationInput != Vector2.zero;
+        float blendTime = targetWeight > rifleCrouchWalkWeight ? startBlendTime : stopBlendTime;
+        rifleCrouchWalkWeight = Mathf.MoveTowards(rifleCrouchWalkWeight, targetWeight, Time.deltaTime / blendTime);
+
+        // 정지할 때 마지막 방향을 유지하고, 반전할 때 중앙 Idle을 거치지 않는다.
+        float direction = Mathf.Atan2(animationInput.x, animationInput.y) * Mathf.Rad2Deg;
+        // 조준 해제 중에는 사라지는 조준 자세의 마지막 이동 방향을 유지한다.
+        bool isLeavingAimPose = !CharacterAimActive &&
+            playerAnimator.CurrentAnimationIs("Base Layer.Rifle.CrouchAimLocomotion");
+        if (targetWeight > 0f && !isLeavingAimPose)
+        {
+            float targetDirection = Mathf.Atan2(target.x, target.y) * Mathf.Rad2Deg;
+            direction = hasPreviousDirection
+                ? Mathf.MoveTowardsAngle(direction, targetDirection, 180f * Time.deltaTime / reversalBlendTime)
+                : targetDirection;
+        }
+
+        float radians = direction * Mathf.Deg2Rad;
+        Vector2 blendDirection = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
+        float largestAxis = Mathf.Max(Mathf.Abs(blendDirection.x), Mathf.Abs(blendDirection.y));
+        animationInput = blendDirection * (rifleCrouchWalkWeight / largestAxis);
+        playerAnimator.MoveHorizontal = animationInput.x;
+        playerAnimator.MoveVertical = animationInput.y;
+        playerAnimator.SetRifleCrouchWalkWeight(rifleCrouchWalkWeight);
+        playerAnimator.SetCrouchPlayback(actualSpeed, rifleCrouchWalkWeight);
     }
 
     /// <summary>
@@ -731,6 +930,7 @@ public class PlayerController : MonoBehaviour
     /// </summary>
     private void OnDisable()
     {
+        if (medicineNotice != null) medicineNotice.Cancel();
         if (quickSlotWheel != null) quickSlotWheel.Cancel();
         if (equipment != null) equipment.OnWeaponChanged -= SetCurrentWeapon;
         BlockControl();

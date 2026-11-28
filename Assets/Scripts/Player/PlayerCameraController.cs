@@ -49,6 +49,14 @@ public class PlayerCameraController : MonoBehaviour
         target.localPosition = position;
     }
 
+    [Header("Gameplay Camera Stability")]
+    [Tooltip("일반 조작 중 위치 추적만 완화합니다. 회전·FOV·컷씬 설정은 유지합니다.")]
+    [SerializeField] private Vector3 gameplayFollowDamping = new Vector3(0.08f, 0.18f, 0.12f);
+    private CinemachineThirdPersonFollow thirdPersonFollow;
+    private Vector3 originalFollowDamping;
+    private PlayerController playerController;
+    private bool ownsFollowDamping;
+
     private float yaw;
     private float pitch;
     private bool canLook = true;
@@ -71,7 +79,12 @@ public class PlayerCameraController : MonoBehaviour
     /// <summary>
     /// 카메라 기준점 제어 소유자를 등록한다.
     /// </summary>
-    public void AcquireTargetControl(UnityEngine.Object owner) { if (owner != null) targetControlOwners.Add(owner); }
+    public void AcquireTargetControl(UnityEngine.Object owner)
+    {
+        if (owner == null) return;
+        targetControlOwners.Add(owner);
+        RestoreFollowDamping();
+    }
     /// <summary>
     /// 자기 기준점 잠금만 해제하고 마지막 해제 시 필요한 시선 동기화와 일반 시점 복구를 처리한다.
     /// </summary>
@@ -111,7 +124,11 @@ public class PlayerCameraController : MonoBehaviour
         yaw = playerTr.eulerAngles.y;
         pitch = Mathf.Clamp(Mathf.DeltaAngle(0f, thirdPersonCameraTarget.eulerAngles.x), minPitch, maxPitch);
         thirdPersonCameraTarget.rotation = Quaternion.Euler(pitch, yaw, 0f);
+        thirdPersonFollow = thirdPersonCamera.GetComponent<CinemachineThirdPersonFollow>();
+        if (thirdPersonFollow != null) originalFollowDamping = thirdPersonFollow.Damping;
+        playerController = GetComponent<PlayerController>();
         SetView(true);
+        UpdateGameplayDamping();
     }
 
     /// <summary>
@@ -144,6 +161,7 @@ public class PlayerCameraController : MonoBehaviour
     /// </summary>
     private void LateUpdate()
     {
+        UpdateGameplayDamping();
         if (targetControlOwners.Count > 0) return;
 
         if (thirdPersonCameraTarget != null && thirdPersonCameraTarget != playerTr)
@@ -162,6 +180,33 @@ public class PlayerCameraController : MonoBehaviour
 
         if (thirdPersonCameraTarget != null)
             thirdPersonCameraTarget.rotation = targetRotation;
+    }
+
+    /// <summary>기존 컷씬·입력 소유권을 존중하고 일반 조작 카메라의 위치 추적만 완화한다.</summary>
+    private void UpdateGameplayDamping()
+    {
+        if (thirdPersonFollow == null) return;
+        if (targetControlOwners.Count > 0 || IsStoryFirstPerson || !isThirdPerson ||
+            (playerController != null && playerController.HasAnimationControlLock))
+        {
+            RestoreFollowDamping();
+            return;
+        }
+        thirdPersonFollow.Damping = new Vector3(Mathf.Max(0f, gameplayFollowDamping.x),
+            Mathf.Max(0f, gameplayFollowDamping.y), Mathf.Max(0f, gameplayFollowDamping.z));
+        ownsFollowDamping = true;
+    }
+
+    private void RestoreFollowDamping()
+    {
+        if (!ownsFollowDamping || thirdPersonFollow == null) return;
+        thirdPersonFollow.Damping = originalFollowDamping;
+        ownsFollowDamping = false;
+    }
+
+    private void OnDisable()
+    {
+        RestoreFollowDamping();
     }
 
     /// <summary>

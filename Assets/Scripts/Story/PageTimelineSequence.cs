@@ -33,6 +33,7 @@ public class PageTimelineSequence : MonoBehaviour
     [SerializeField] private Transform follower;
     [SerializeField] private Transform walkingActor;
     [SerializeField, Min(1f)] private float followDistance = 6f;
+    [SerializeField] private bool independentEscort;
     [SerializeField] private bool holdFinalPose;
     [Header("Dialogue camera synchronization (optional)")]
     [SerializeField] private CinemachineTrack dialogueCameraTrack;
@@ -101,6 +102,14 @@ public class PageTimelineSequence : MonoBehaviour
         director.extrapolationMode = loop ? DirectorWrapMode.Loop : DirectorWrapMode.Hold;
         director.time = 0;
         director.Play();
+        if (active && walkingActor != null)
+        {
+            // Played는 Timeline의 첫 위치 적용보다 먼저 호출된다.
+            // 초기 배치를 보행 구간으로 검사하지 않도록 0초 포즈부터 기록한다.
+            director.Evaluate();
+            lastActorPosition = walkingActor.position;
+            lastSafeTime = director.time;
+        }
         return active;
     }
 
@@ -124,7 +133,7 @@ public class PageTimelineSequence : MonoBehaviour
 
     private void Update()
     {
-        if (!active || waiting || looping || walkingActor == null) return;
+        if (!active || waiting || looping || walkingActor == null || independentEscort) return;
         // 장교 동행 거리 조건은 게임 판정이다. 거리 밖에서는 편집된 궤적의 진행만 멈춘다.
         if (blockedByFollower && follower != null)
         {
@@ -149,6 +158,7 @@ public class PageTimelineSequence : MonoBehaviour
                 if (hit.collider.transform.IsChildOf(walkingActor)) continue;
                 if (follower != null && hit.collider.transform.IsChildOf(follower))
                 {
+                    if (independentEscort) continue;
                     director.time = lastSafeTime;
                     director.Evaluate();
                     blockedByFollower = true;

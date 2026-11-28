@@ -71,6 +71,8 @@ public class PlayerEquipment : MonoBehaviour
     // 단검 장착에 필요한 소유 아이템. 연결되어 있을 때만 보유 조건을 검사한다.
     [SerializeField] private ItemData requiredDaggerItem;
     [SerializeField] private PlayerMeleeCombat melee;
+    [SerializeField] private Page4EquipmentDraw equipmentDraw;
+    public bool IsDrawingEquipment => equipmentDraw != null && equipmentDraw.IsDrawing;
     public PlayerEquipmentKind CurrentKind { get; private set; }
     public bool IsMelee => CurrentKind == PlayerEquipmentKind.BareHands || CurrentKind == PlayerEquipmentKind.Gloves || CurrentKind == PlayerEquipmentKind.Dagger;
     public event System.Action<DemoAction, UnityEngine.Object> Succeeded;
@@ -131,7 +133,7 @@ public class PlayerEquipment : MonoBehaviour
         if (!IsSlotReady(kind, slot)) return false;
         if (melee != null) melee.CancelActions();
         CurrentKind = kind;
-        Select(slot);
+        Select(slot, true);
         Succeeded?.Invoke(DemoAction.Equip, this);
         return true;
     }
@@ -219,11 +221,15 @@ public class PlayerEquipment : MonoBehaviour
     /// <summary>
     /// 이전 장비의 동작과 장착을 정리하고 선택 알림 및 새 장비 표시를 적용한다.
     /// </summary>
-    private void Select(EquipmentSlot slot)
+    private void Select(EquipmentSlot slot, bool playDraw = false)
     {
         if (melee != null) melee.CancelActions();
         SetEquipped(current, false);
         current = slot;
+        if (equipmentDraw != null && (!playDraw || !equipmentDraw.TryBegin(CurrentKind)))
+        {
+            equipmentDraw.CancelDraw(false);
+        }
         // Update subscribers before enabling the new weapon and its presentation.
         OnWeaponChanged?.Invoke(CurrentWeapon);
         SetEquipped(current, isActiveAndEnabled);
@@ -284,10 +290,15 @@ public class PlayerEquipment : MonoBehaviour
     /// </summary>
     private void UpdateDisplays()
     {
-        SetDisplay(assaultRifle, assaultRifle == current);
-        SetDisplay(pistol, pistol == current);
+        bool showHandModel = equipmentDraw == null || equipmentDraw.IsHandModelVisible;
+        SetDisplay(assaultRifle, assaultRifle == current && showHandModel);
+        SetDisplay(pistol, pistol == current && showHandModel);
         SetDisplay(gloves, gloves == current);
-        SetDisplay(dagger, dagger == current);
+        SetDisplay(dagger, dagger == current && showHandModel);
+        if (equipmentDraw != null)
+        {
+            equipmentDraw.RefreshStoredModels(isActiveAndEnabled && storyDisplayOwner == null);
+        }
     }
     /// <summary>
     /// 장비 표시 오브젝트의 활성 상태를 설정한다.
@@ -328,8 +339,14 @@ public class PlayerEquipment : MonoBehaviour
     /// <summary>
     /// 비활성화 시 이 컴포넌트가 남긴 진행 상태나 이벤트 연결을 정리한다.
     /// </summary>
+    internal void CancelEquipmentDraw()
+    {
+        if (equipmentDraw != null) equipmentDraw.CancelDraw(false);
+    }
+
     private void OnDisable()
     {
+        CancelEquipmentDraw();
         if (inventory != null) inventory.Changed -= OwnershipChanged;
         if (storyDisplayOwner != null) EndStoryDisplay(storyDisplayOwner);
         if (melee != null) melee.CancelActions();

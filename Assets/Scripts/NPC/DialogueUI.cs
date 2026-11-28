@@ -12,7 +12,7 @@ public enum DialogueSpeaker { NPC = 0, Player = 1 }
 public enum DialogueProgressMode { Manual = 0, Auto = 1 }
 
 /// <summary>
-/// 대사 타이핑과 Enter 진행·유지 입력, 화자 표시 및 대화 완료·취소 콜백을 관리한다.
+/// 대사 타이핑과 Space·좌클릭 진행·유지 입력, 화자 표시 및 대화 완료·취소 콜백을 관리한다.
 /// </summary>
 public class DialogueUI : MonoBehaviour
 {
@@ -20,6 +20,7 @@ public class DialogueUI : MonoBehaviour
     [SerializeField] private GameObject dialoguePanel;
     [SerializeField] private TMP_Text dialogueText;
     [SerializeField] private Image enterFillImage;
+    [SerializeField] private GameObject advancePrompt;
     [SerializeField] private TMP_Text speakerNameText;
     [Header("Speaker")]
     [SerializeField] private string playerName = "플레이어";
@@ -45,8 +46,13 @@ public class DialogueUI : MonoBehaviour
     [SerializeField, Min(0f)] private float autoReadBaseDelay = 1.5f;
     [SerializeField, Min(0f)] private float autoReadSecondsPerCharacter = .04f;
     [SerializeField] private bool useLengthBasedReadingByDefault;
+    [Tooltip("진행 방식만 바꾸고 기존 UI의 읽기 시간 규칙은 유지합니다.")]
+    [SerializeField] private bool separateProgressModeFromReadingTiming;
     [SerializeField, Min(0f)] private float autoReadMaximumDelay;
     private bool currentAutoAdvance;
+    private bool currentManualAdvance;
+    private int manualClosedFrame = -1;
+    public bool WasManualClosedThisFrame => manualClosedFrame == Time.frameCount;
     private bool lengthBasedReading;
     private float currentReadDelayMultiplier = 1f;
     private Func<int, IEnumerator> beforeNextLine;
@@ -78,6 +84,10 @@ public class DialogueUI : MonoBehaviour
     private Action cancelledCallback;
 
     public bool IsOpen => isOpen;
+    private bool HasVisibleDialogue => IsOpen && isActiveAndEnabled &&
+        dialoguePanel != null && dialoguePanel.activeInHierarchy;
+    // 진행 방식과 게임플레이 잠금은 별개다. Auto는 차단 여부와 관계없이 입력을 받지 않는다.
+    public bool CanReceiveAdvanceInput => HasVisibleDialogue && currentManualAdvance;
     private bool blocksGameplay = true;
     private int blockingClosedFrame = -1;
     public bool BlocksGameplay => isOpen && blocksGameplay;
@@ -95,6 +105,7 @@ public class DialogueUI : MonoBehaviour
         if (dialogueText != null) dialogueText.text = string.Empty;
         if (speakerNameText != null) speakerNameText.text = string.Empty;
         ResetAdvanceState();
+        SetAdvancePrompt(false);
     }
 
     // 기존 NPCDialogue나 Inspector의 UnityEvent에서도 호출할 수 있는 메서드.
@@ -115,8 +126,8 @@ public class DialogueUI : MonoBehaviour
     /// <summary>
     /// 표시 참조와 대사·화자 정보를 확인하고 완료·취소 콜백을 가진 대화 시퀀스를 연다.
     /// </summary>
-    public bool TryOpenSequence(string[] dialogueLines, DialogueSpeaker[] speakers, string npcName, Action onCompleted, Action onCancelled)
-        => TryOpenSequence(dialogueLines, speakers, npcName, DialogueSpeaker.NPC, onCompleted, onCancelled);
+    public bool TryOpenSequence(string[] dialogueLines, DialogueSpeaker[] speakers, string npcName, Action onCompleted, Action onCancelled, DialogueProgressMode? progressMode = null)
+        => TryOpenSequence(dialogueLines, speakers, npcName, DialogueSpeaker.NPC, onCompleted, onCancelled, progressMode: progressMode);
 
     /// <summary>
     /// 표시 참조와 대사·화자 정보를 확인하고 완료·취소 콜백을 가진 대화 시퀀스를 연다.
@@ -148,8 +159,12 @@ public class DialogueUI : MonoBehaviour
 
         ResetAdvanceState();
         dialogueRevision++;
-        currentAutoAdvance = progressMode.HasValue ? progressMode.Value == DialogueProgressMode.Auto : allowAutoAdvance;
-        lengthBasedReading = progressMode.HasValue ? progressMode.Value == DialogueProgressMode.Auto : useLengthBasedReadingByDefault;
+        // 명시된 구간만 Manual/Auto를 강제한다. 미지정 호출은 이전 혼합/자동 설정을 보존한다.
+        currentManualAdvance = progressMode.HasValue ? progressMode.Value == DialogueProgressMode.Manual : blockInput;
+        currentAutoAdvance = progressMode.HasValue ? progressMode.Value == DialogueProgressMode.Auto : !blockInput || allowAutoAdvance;
+        lengthBasedReading = useLengthBasedReadingByDefault;
+        if (!separateProgressModeFromReadingTiming && progressMode.HasValue)
+            lengthBasedReading = progressMode.Value == DialogueProgressMode.Auto;
         currentReadDelayMultiplier = Mathf.Max(0f, autoReadDelayMultiplier);
         beforeNextLine = lineTransition;
         lines = validLines.ToArray();
@@ -162,17 +177,18 @@ public class DialogueUI : MonoBehaviour
         blocksGameplay = blockInput;
         openedFrame = Time.frameCount;
         dialoguePanel.SetActive(true);
+        SetAdvancePrompt(currentManualAdvance);
         ShowCurrentLine();
         return true;
     }
 
-    // PlayerController가 전달한 Enter 상태를 저장하고 LateUpdate에서 프레임당 한 번 처리한다.
+    // PlayerController가 전달한 Space·좌클릭 상태를 저장하고 LateUpdate에서 프레임당 한 번 처리한다.
     /// <summary>
-    /// 현재 프레임의 Enter 누름·유지 상태를 대화 진행 판정에 전달한다.
+    /// 현재 프레임의 진행 입력 누름·유지 상태를 대화 진행 판정에 전달한다.
     /// </summary>
     public void SetAdvanceInput(bool pressed, bool held, bool released)
     {
-        if (!IsOpen || Time.frameCount <= openedFrame || WasClosedThisFrame) return;
+        if (!CanReceiveAdvanceInput || Time.frameCount <= openedFrame || WasClosedThisFrame) return;
         inputFrame = Time.frameCount;
         enterPressed = pressed;
         enterHeld = held;
@@ -185,16 +201,16 @@ public class DialogueUI : MonoBehaviour
     /// </summary>
     public void AdvanceDialogue()
     {
-        if (IsOpen && Time.frameCount > openedFrame && !WasClosedThisFrame)
+        if (CanReceiveAdvanceInput && Time.frameCount > openedFrame && !WasClosedThisFrame)
             advanceRequested = true;
     }
 
     /// <summary>
-    /// 한 프레임의 Enter 누름·유지 상태를 확정해 타이핑과 대사 진행 및 안내 게이지를 갱신한다.
+    /// 한 프레임의 진행 입력 누름·유지 상태를 확정해 타이핑과 대사 진행 및 안내 게이지를 갱신한다.
     /// </summary>
     private void LateUpdate()
     {
-        if (!IsOpen || lineTransitionRoutine != null || Time.frameCount <= openedFrame || WasClosedThisFrame || processedFrame == Time.frameCount) return;
+        if (!HasVisibleDialogue || lineTransitionRoutine != null || Time.frameCount <= openedFrame || WasClosedThisFrame || processedFrame == Time.frameCount) return;
         processedFrame = Time.frameCount;
         bool hasInput = inputFrame == Time.frameCount;
         bool pressed = hasInput && enterPressed;
@@ -226,7 +242,7 @@ public class DialogueUI : MonoBehaviour
             return;
         }
 
-        // Enter 유지 시간으로 채우기를 표시하며, 가득 찬 뒤 반복 간격마다 빠르게 진행한다.
+        // 진행 입력 유지 시간으로 채우기를 표시하며, 가득 찬 뒤 반복 간격마다 빠르게 진행한다.
         float holdProgress = held && holdStartedAt >= 0f
             ? Mathf.Clamp01((now - holdStartedAt) / Mathf.Max(0.01f, holdThreshold)) : 0f;
         UpdateEnterFill(holdProgress);
@@ -313,15 +329,20 @@ public class DialogueUI : MonoBehaviour
     }
 
     /// <summary>
-    /// Enter 유지 진행률에 맞추어 안내 UI의 채움 정도를 갱신한다.
+    /// 진행 입력 유지 진행률에 맞추어 안내 UI의 채움 정도를 갱신한다.
     /// </summary>
+    private void SetAdvancePrompt(bool visible)
+    {
+        if (advancePrompt != null) advancePrompt.SetActive(visible);
+    }
+
     private void UpdateEnterFill(float progress)
     {
         if (enterFillImage != null) enterFillImage.fillAmount = progress;
     }
 
     /// <summary>
-    /// Enter 유지 시간과 유지 입력 상태를 초기화한다.
+    /// 진행 입력 유지 시간과 유지 입력 상태를 초기화한다.
     /// </summary>
     private void ResetHoldState()
     {
@@ -444,6 +465,9 @@ public class DialogueUI : MonoBehaviour
         ResetAdvanceState();
         isOpen = false;
         if (blocksGameplay) blockingClosedFrame = Time.frameCount;
+        if (currentManualAdvance) manualClosedFrame = Time.frameCount;
+        currentManualAdvance = false;
+        SetAdvancePrompt(false);
         closedFrame = Time.frameCount;
         lines = null;
         speakerNames = null;

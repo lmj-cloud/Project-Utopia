@@ -129,7 +129,7 @@ public class Page1WakeSequence : MonoBehaviour
     private IEnumerator WaitForDialogue(int first, int count)
     {
         // 대사 입력 대기만 C#에서 처리한다. 다음 연출 시점은 Signal 위치로 편집한다.
-        yield return officialDialogue.Play(1, true, first, count, this);
+        yield return officialDialogue.Play(1, true, first, count, this, DialogueProgressMode.Manual);
         presentation = null;
         if (!IsCurrentRequest()) yield break;
         if (!officialDialogue.LastCompleted) { CancelWake(); yield break; }

@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -16,8 +16,8 @@ public class ReserveAmmoEvent : UnityEngine.Events.UnityEvent<int> { }
 /// <summary>
 /// 소총과 권총의 발사, 조준 기준 Raycast 피해, 탄약, 재장전 및 발사 효과를 처리한다.
 /// </summary>
-// 화면과 상체 조준이 모두 평가된 뒤 같은 프레임에 총구 판정을 실행한다.
-[DefaultExecutionOrder(100)]
+// Cinemachine Brain(100)과 상체 조준 보정(120)이 끝난 같은 프레임에 총구 판정을 실행한다.
+[DefaultExecutionOrder(150)]
 public class WeaponAssaultRifle : MonoBehaviour
 {
     /// <summary>
@@ -76,6 +76,7 @@ public class WeaponAssaultRifle : MonoBehaviour
     public event System.Action<Vector3> OnFired;
     public event System.Action<UnityEngine.Object> OnDamageApplied;
     public event System.Action<WeaponAssaultRifle> OnReloadCompleted;
+    public event System.Action<WeaponAssaultRifle> OnReloadStarted;
     public float AttackInterval => weaponSetting.attackRate;
     public bool IsReloading => isReload;
     internal bool IsAutomaticAttack => WeaponName != WeaponName.Pistol && weaponSetting.isAutomaticAttack;
@@ -187,7 +188,8 @@ public class WeaponAssaultRifle : MonoBehaviour
     /// </summary>
     public void CancelWeaponActions()
     {
-        hasPendingShot = false;
+        // 장비나 시점이 바뀌기 전에 이미 탄약과 효과가 확정된 발사를 한 번 처리한다.
+        ResolvePendingShot();
         StopWeaponAction();
         if (reloadRoutine != null) StopCoroutine(reloadRoutine);
         reloadRoutine = null;
@@ -359,15 +361,15 @@ public class WeaponAssaultRifle : MonoBehaviour
     /// </summary>
     public void OnAttack()
     {
-        if (isReload || !CanUse || mainCamera == null || ActiveBulletSpawnPoint == null || weaponSetting.currentAmmo <= 0 || Time.time - lastAttackTime <= weaponSetting.attackRate)
+        if (hasPendingShot || isReload || !CanUse || mainCamera == null || ActiveBulletSpawnPoint == null ||
+            weaponSetting.currentAmmo <= 0 || Time.time - lastAttackTime <= weaponSetting.attackRate)
             return;
 
         lastAttackTime = Time.time;
         weaponSetting.currentAmmo--;
-        NotifyAmmoChanged();
+        hasPendingShot = true;
 
         playerController?.NotifyWeaponShot(this);
-        hasPendingShot = true;
 
         if (animator != null)
             animator.OnFire();
@@ -376,16 +378,21 @@ public class WeaponAssaultRifle : MonoBehaviour
             StopCoroutine(muzzleFlashRoutine);
         muzzleFlashRoutine = StartCoroutine(OnMuzzleFlashEffect());
         PlaySound(audioClipFire);
-
-
+        NotifyAmmoChanged();
     }
 
-    /// <summary>현재 총기의 최종 Animator·IK 자세에서 실제 총구 판정과 탄피 배출을 한 번 실행한다.</summary>
+    /// <summary>일반 발사는 현재 프레임의 최종 Animator·IK 자세에서 판정한다.</summary>
     private void LateUpdate()
     {
+        ResolvePendingShot();
+    }
+
+    private void ResolvePendingShot()
+    {
         if (!hasPendingShot) return;
+        // 구독자에서 다시 정리 요청이 와도 같은 탄을 다시 처리하지 않는다.
         hasPendingShot = false;
-        if (!CanUse || mainCamera == null) return;
+        if (mainCamera == null || ActiveBulletSpawnPoint == null) return;
         Vector3 targetPoint = GetTargetPoint();
         OnFired?.Invoke(targetPoint);
         TwoStepRaycast(targetPoint);
@@ -444,6 +451,8 @@ public class WeaponAssaultRifle : MonoBehaviour
         if (!CanUse) { CancelWeaponActions(); yield break; }
 
         if (animator != null) animator.OnReload();
+        // 탄약·장비·취소 검사를 통과하여 실제 재장전이 시작된 경우만 알린다.
+        OnReloadStarted?.Invoke(this);
         PlaySound(audioClipReload);
 
         yield return new WaitForSeconds(reloadDuration);
@@ -463,7 +472,7 @@ public class WeaponAssaultRifle : MonoBehaviour
         isReload = false;
         reloadRoutine = null;
         if (animator != null)
-            animator.OnReloadFinished();
+            animator.OnWeaponReloadCompleted();
 
         NotifyAmmoChanged();
         OnReloadCompleted?.Invoke(this);
@@ -531,9 +540,7 @@ public class WeaponAssaultRifle : MonoBehaviour
 #if UNITY_EDITOR
             debugImpactPoint = hit.point;
 #endif
-            ApplyHitDamage(hit.collider);
-            if (impactMemoryPool != null)
-                impactMemoryPool.SpawnImpact(hit);
+            ResolveShotHit(hit);
         }
 #if UNITY_EDITOR
         if (drawShotDebug && WeaponName == WeaponName.AssaultRifle)
@@ -615,6 +622,13 @@ public class WeaponAssaultRifle : MonoBehaviour
             if (playerController != null && candidate.collider.transform.IsChildOf(playerController.transform)) continue;
             bool ignored = System.Array.IndexOf(ignoredShotColliders ?? System.Array.Empty<Collider>(), candidate.collider) >= 0;
             if (ignored || candidate.distance >= nearestDistance) continue;
+
+            // 사격장 입장·탄약 볼륨은 통과하되 Trigger로 설정한 피격 Collider는 판정한다.
+            if (playerController != null && candidate.collider.isTrigger &&
+                candidate.collider.GetComponent<EnemyHitbox>() == null &&
+                candidate.collider.GetComponentInParent<CombatTarget>() == null)
+                continue;
+
             nearestDistance = candidate.distance;
             hit = candidate;
             found = true;
@@ -622,26 +636,58 @@ public class WeaponAssaultRifle : MonoBehaviour
         return found;
     }
 
-    /// <summary>
-    /// 충돌한 Hitbox, 적 체력 또는 과녁에 알맞은 피해 호출을 전달한다.
-    /// </summary>
-    private void ApplyHitDamage(Collider hitCollider)
+    /// <summary>피해가 확정되면 표적 효과를 고른다. 치명탄의 폭발은 기존 사망 콜백에서 재생한다.</summary>
+    private void ResolveShotHit(RaycastHit hit)
     {
-        if (hitCollider == null) return;
+        Collider hitCollider = hit.collider;
         EnemyHitbox hitbox = hitCollider.GetComponent<EnemyHitbox>();
+        ShootingRangeTarget rangeTarget = null;
+        if (hitbox != null && hitbox.Health != null)
+        {
+            rangeTarget = hitbox.Health.GetComponent<ShootingRangeTarget>();
+        }
+
+        // 사망 콜백이 표적을 끄기 전에 전용 프리팹을 확인한다.
+        GameObject rangeImpactPrefab = null;
+        if (rangeTarget != null)
+        {
+            rangeImpactPrefab = rangeTarget.HitImpactPrefab;
+        }
+
+        bool applied = ApplyHitDamage(hitCollider, hitbox);
+        if (impactMemoryPool == null) return;
+
+        if (rangeImpactPrefab != null)
+        {
+            if (applied && rangeTarget != null && !rangeTarget.IsDead)
+            {
+                float surfaceOffset = rangeTarget.GetHitImpactSurfaceOffset(hitCollider);
+                impactMemoryPool.SpawnTargetImpact(hit, rangeImpactPrefab, surfaceOffset);
+            }
+            return;
+        }
+
+        impactMemoryPool.SpawnImpact(hit);
+    }
+
+    /// <summary>충돌한 Hitbox 또는 과녁에 피해를 전달하고 실제 적용 여부를 반환한다.</summary>
+    private bool ApplyHitDamage(Collider hitCollider, EnemyHitbox hitbox)
+    {
         if (hitbox != null)
         {
             // A missing EnemyHealth must not fall back to another damage recipient.
             EnemyHealth owner = hitbox.Health;
-            bool applied = hitbox.TryTakeDamage(weaponSetting.attackDamage);
+            bool applied = hitbox.TryTakeDamage(weaponSetting.attackDamage, playerController,
+                WeaponName == WeaponName.Pistol ? PlayerEquipmentKind.Pistol : PlayerEquipmentKind.AssaultRifle);
             if (applied && owner != null) OnDamageApplied?.Invoke(owner);
-            return;
+            return applied;
         }
+
         CombatTarget target = hitCollider.GetComponentInParent<CombatTarget>();
-        if (target != null)
-        {
-            if (target.TryTakeDamage(weaponSetting.attackDamage)) OnDamageApplied?.Invoke(target);
-        }
+        if (target == null || !target.TryTakeDamage(weaponSetting.attackDamage)) return false;
+
+        OnDamageApplied?.Invoke(target);
+        return true;
     }
 
     /// <summary>

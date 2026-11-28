@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.Events;
 
 /// <summary>
@@ -10,6 +10,8 @@ public class NPCDialogue : MonoBehaviour
     [Header("Official Script (optional)")]
     [SerializeField] private OfficialStoryScript officialScript;
     [SerializeField] private int officialSection;
+    [SerializeField] private bool overrideProgressMode;
+    [SerializeField] private DialogueProgressMode progressMode = DialogueProgressMode.Manual;
     [SerializeField, Min(0)] private int officialFirst;
     [SerializeField, Min(1)] private int officialCount = int.MaxValue;
 
@@ -37,6 +39,9 @@ public class NPCDialogue : MonoBehaviour
     private GameFlowStage requestedStage;
     // 행동 시작 시 보관한 진행 버전. 완료 시 현재 단계와 함께 검증한다.
     private int flowRevision;
+
+    public event System.Action<NPCDialogue> Completed;
+    public event System.Action<NPCDialogue> Started;
 
     public bool CanStartDialogue
     {
@@ -79,6 +84,7 @@ public class NPCDialogue : MonoBehaviour
         dialogueInProgress = true;
         dialogueUI.SpeakerChanged += OnSpeakerChanged;
         bool opened;
+        DialogueProgressMode? mode = overrideProgressMode ? progressMode : (DialogueProgressMode?)null;
         if (officialScript != null)
         {
             var texts = new System.Collections.Generic.List<string>();
@@ -92,12 +98,12 @@ public class NPCDialogue : MonoBehaviour
                 texts.Add(line.text); names.Add(line.speaker); speakers.Add(line.speakerKind);
             }
             opened = dialogueUI.TryOpenNamedSequence(texts.ToArray(), names.ToArray(), true,
-                () => { if (this != null) CompleteDialogue(); }, () => { if (this != null) CancelDialogueAnimation(); }, speakers.ToArray());
+                () => { if (this != null) CompleteDialogue(); }, () => { if (this != null) CancelDialogueAnimation(); }, speakers.ToArray(), mode);
         }
         else
         {
             opened = dialogueUI.TryOpenSequence(dialogueLines, lineSpeakers, npcName,
-                () => { if (this != null) CompleteDialogue(); }, () => { if (this != null) CancelDialogueAnimation(); });
+                () => { if (this != null) CompleteDialogue(); }, () => { if (this != null) CancelDialogueAnimation(); }, mode);
         }
         if (!opened)
         {
@@ -108,6 +114,7 @@ public class NPCDialogue : MonoBehaviour
             // 첫 문장 이벤트에서 즉시 취소될 수도 있으므로, 성공과 현재 소유 상태를 함께 검사한다.
             StartDialogueLookAt();
             UnlockDialogueCharacter();
+            Started?.Invoke(this);
         }
     }
     /// <summary>실제 대화 시작 성공 뒤 최초 해금에 성공한 인물에게만 호감도를 한 번 지급한다.</summary>
@@ -132,6 +139,7 @@ public class NPCDialogue : MonoBehaviour
         {
             if (tutorial != null) tutorial.OnDialogueCompleted(this);
             onDialogueCompleted.Invoke();
+            Completed?.Invoke(this);
             if (flow != null) flow.TryCompleteStage(stage, revision, this);
         }
     }

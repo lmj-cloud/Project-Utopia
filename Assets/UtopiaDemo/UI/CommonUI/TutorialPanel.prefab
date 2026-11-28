@@ -34,8 +34,8 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 43, y: -188}
-  m_SizeDelta: {x: 396, y: 54}
+  m_AnchoredPosition: {x: 29.276594, y: -84.42553}
+  m_SizeDelta: {x: 261.4468, y: 24}
   m_Pivot: {x: 0, y: 1}
 --- !u!222 &8774177877455944145
 CanvasRenderer:
@@ -92,8 +92,8 @@ MonoBehaviour:
   m_faceColor:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontSize: 25
-  m_fontSizeBase: 25
+  m_fontSize: 18
+  m_fontSizeBase: 18
   m_fontWeight: 400
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
@@ -178,7 +178,7 @@ RectTransform:
   m_AnchorMin: {x: 0, y: 0.5}
   m_AnchorMax: {x: 0, y: 0.5}
   m_AnchoredPosition: {x: 28, y: 3}
-  m_SizeDelta: {x: 470, y: 519}
+  m_SizeDelta: {x: 320, y: 353.3617}
   m_Pivot: {x: 0, y: 0.5}
 --- !u!222 &7429323996284744909
 CanvasRenderer:
@@ -423,8 +423,8 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 43, y: -140}
-  m_SizeDelta: {x: 396, y: 38}
+  m_AnchoredPosition: {x: 46.29787, y: -16.340425}
+  m_SizeDelta: {x: 122.553185, y: 30}
   m_Pivot: {x: 0, y: 1}
 --- !u!222 &1455143668141601104
 CanvasRenderer:
@@ -464,7 +464,7 @@ MonoBehaviour:
   m_fontColor32:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
+  m_fontColor: {r: 0.09411765, g: 0.12156863, b: 0.15686275, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -481,15 +481,15 @@ MonoBehaviour:
   m_faceColor:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontSize: 28
+  m_fontSize: 24
   m_fontSizeBase: 28
   m_fontWeight: 400
-  m_enableAutoSizing: 0
-  m_fontSizeMin: 18
-  m_fontSizeMax: 72
+  m_enableAutoSizing: 1
+  m_fontSizeMin: 22
+  m_fontSizeMax: 24
   m_fontStyle: 0
   m_HorizontalAlignment: 1
-  m_VerticalAlignment: 256
+  m_VerticalAlignment: 4096
   m_textAlignment: 65535
   m_characterSpacing: 0
   m_characterHorizontalScale: 1
@@ -498,7 +498,7 @@ MonoBehaviour:
   m_lineSpacingMax: 0
   m_paragraphSpacing: 0
   m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
+  m_TextWrappingMode: 0
   m_wordWrappingRatios: 0.4
   m_overflowMode: 0
   m_linkedTextComponent: {fileID: 0}
@@ -560,11 +560,11 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4124070131183410987, guid: c5808e504baef034ab3f7664023dc2dd, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 396
+      value: 261.4468
       objectReference: {fileID: 0}
     - target: {fileID: 4124070131183410987, guid: c5808e504baef034ab3f7664023dc2dd, type: 3}
       propertyPath: m_SizeDelta.y
-      value: 100
+      value: 44
       objectReference: {fileID: 0}
     - target: {fileID: 4124070131183410987, guid: c5808e504baef034ab3f7664023dc2dd, type: 3}
       propertyPath: m_LocalPosition.x
@@ -596,11 +596,11 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4124070131183410987, guid: c5808e504baef034ab3f7664023dc2dd, type: 3}
       propertyPath: m_AnchoredPosition.x
-      value: 43
+      value: 29.276594
       objectReference: {fileID: 0}
     - target: {fileID: 4124070131183410987, guid: c5808e504baef034ab3f7664023dc2dd, type: 3}
       propertyPath: m_AnchoredPosition.y
-      value: -248
+      value: -124.42553
       objectReference: {fileID: 0}
     - target: {fileID: 4124070131183410987, guid: c5808e504baef034ab3f7664023dc2dd, type: 3}
       propertyPath: m_LocalEulerAnglesHint.x

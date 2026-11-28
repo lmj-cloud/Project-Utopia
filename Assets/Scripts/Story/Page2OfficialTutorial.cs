@@ -16,8 +16,8 @@ public class Page2OfficialTutorial : MonoBehaviour
         if (!tutorial.IsRunning || tutorial.CurrentStep == observed) return;
         observed = tutorial.CurrentStep;
         int index = tutorial.StepNumber - 1;
-        if (index == 0) StartCoroutine(dialogue.Play(5, false, 0, 1));
-        else if (index == 1) StartCoroutine(dialogue.Play(5, false, 1, 2));
+        if (index == 0) StartCoroutine(dialogue.Play(5, false, 0, 1, progressMode: DialogueProgressMode.Auto));
+        else if (index == 1) StartCoroutine(dialogue.Play(5, false, 1, 2, progressMode: DialogueProgressMode.Auto));
         stanceHeld = 0;
     }
     private void LateUpdate()

@@ -34,6 +34,9 @@ public class ShootingRangeTarget : MonoBehaviour
     [Header("Target Effects")]
     [SerializeField] private GameObject deathExplosionPrefab;
     [SerializeField] private Vector3 explosionLocalOffset = new Vector3(0f, 0.9f, 0f);
+    [SerializeField] private GameObject hitImpactPrefab;
+    [SerializeField] private Collider torsoHitbox;
+    [SerializeField, Min(0f)] private float torsoImpactSurfaceOffset = 0.075f;
 
     private Rigidbody targetBody;
     private Vector3 startPosition;
@@ -58,6 +61,17 @@ public class ShootingRangeTarget : MonoBehaviour
     private bool[] initialColliderStates;
 
     public bool IsDead { get { return hasDied; } }
+    public GameObject HitImpactPrefab => hitImpactPrefab;
+
+    /// <summary>몸통 메시 안쪽에 있는 판정 표면에서 스파크가 가려지지 않도록 띄운다.</summary>
+    public float GetHitImpactSurfaceOffset(Collider hitCollider)
+    {
+        if (torsoHitbox != null && hitCollider == torsoHitbox)
+        {
+            return torsoImpactSurfaceOffset;
+        }
+        return 0f;
+    }
 
     /// <summary>현재 위치와 회전을 기준으로 왕복 이동 경로를 설정한다.</summary>
     private void Awake()
@@ -199,9 +213,12 @@ public class ShootingRangeTarget : MonoBehaviour
             GameObject effect = explosionPool.ActivatePoolItem();
             if (effect != null)
             {
-                effect.transform.SetPositionAndRotation(
-                    transform.TransformPoint(explosionLocalOffset), Quaternion.identity
-                );
+                Vector3 explosionPosition = transform.TransformPoint(explosionLocalOffset);
+                if (torsoHitbox != null && torsoHitbox.enabled && torsoHitbox.gameObject.activeInHierarchy)
+                {
+                    explosionPosition = torsoHitbox.bounds.center;
+                }
+                effect.transform.SetPositionAndRotation(explosionPosition, Quaternion.identity);
                 Impact impact = effect.GetComponent<Impact>();
                 if (impact != null)
                 {

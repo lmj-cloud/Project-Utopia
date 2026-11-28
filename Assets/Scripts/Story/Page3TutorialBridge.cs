@@ -5,6 +5,7 @@ using UnityEngine.InputSystem;
 [DefaultExecutionOrder(200)]
 public class Page3TutorialBridge : MonoBehaviour
 {
+    [SerializeField] private MissionController missions;
     [SerializeField] private TutorialManager tutorial;
     [SerializeField] private GameplayUI gameplayUI;
     [SerializeField] private PlayerInventory inventory;
@@ -53,11 +54,12 @@ public class Page3TutorialBridge : MonoBehaviour
         if (started) return;
         started = true;
         tutorial.BeginTutorial();
+        if (missions != null) missions.BeginMission("P3_Medicine");
     }
     private void Added(ItemData item, int count) { if (started && item == medicine && count > 0) PickedUp = true; }
     private void EquippedByDoubleClick(ItemData item)
     {
-        if (!started || item != medicine || !inventoryUI.IsOpen) return;
+        if (!started || item != medicine || !inventoryUI.IsOpen || !HasEquippedMedicine()) return;
         OpenedInventory = true;
         Registered = true;
         ClosedAfterRegistration = false;
@@ -67,6 +69,7 @@ public class Page3TutorialBridge : MonoBehaviour
     {
         if (!started || item != medicine) return;
         Used = true;
+        if (missions != null) missions.ReportSingle("P3_Medicine");
         UsedViaQuickSlot = itemUse.LastSuccessfulUseWasEquipped;
     }
     private bool HasEquippedMedicine()
@@ -83,6 +86,11 @@ public class Page3TutorialBridge : MonoBehaviour
         if (!started || tutorial.IsCompleted) return;
         bool open = inventoryUI.IsOpen;
         if (open) OpenedInventory = true;
+        if (tutorial.StepNumber == 2)
+        {
+            if (open) tutorial.RecordKeySuccess(0);
+            if (Registered && (Used || HasEquippedMedicine())) tutorial.RecordKeySuccess(1);
+        }
         if (wasInventoryOpen && !open && Registered && HasEquippedMedicine())
         {
             ClosedAfterRegistration = true;
@@ -105,19 +113,18 @@ public class Page3TutorialBridge : MonoBehaviour
             case 2: if (OpenedInventory && Registered && (Used || HasEquippedMedicine())) tutorial.Report(DemoAction.Equip, medicine); break;
             case 3: if (UsedViaQuickSlot && ClosedAfterRegistration) tutorial.Report(DemoAction.Medication, medicine); break;
             case 4:
-                if (VehicleInReach || (vehicle.IsOccupied && vehicle.Driver == player)) tutorial.Report(DemoAction.Inspect, vehicle);
-                break;
-            case 5:
-                if (vehicle.IsOccupied && vehicle.Driver == player) tutorial.Report(DemoAction.Inspect, vehicle);
-                break;
-            case 6:
                 Rigidbody body = vehicle.GetComponent<Rigidbody>();
-                if (vehicle.IsOccupied && vehicle.Driver == player && !player.HasOtherControlLock(vehicle) &&
+                if (vehicle.IsOccupied && vehicle.Driver == player && vehicle.CanDrive && Keyboard.current != null)
+                {
+                    Key[] keys = { Key.W, Key.A, Key.S, Key.D };
+                    for (int i = 0; i < keys.Length; i++)
+                        if (Keyboard.current[keys[i]].isPressed) tutorial.RecordMovementKey(i);
+                }
+                if (vehicle.IsOccupied && vehicle.Driver == player && vehicle.CanDrive &&
                     Keyboard.current != null && Keyboard.current.wKey.isPressed && body != null &&
                     Vector3.Dot(body.linearVelocity, vehicle.transform.forward) > .15f)
                     tutorial.Report(DemoAction.Move, vehicle);
                 break;
-            case 7: if (straightArrived) tutorial.Report(DemoAction.Inspect, vehicle); break;
         }
     }
     private void OnDisable()

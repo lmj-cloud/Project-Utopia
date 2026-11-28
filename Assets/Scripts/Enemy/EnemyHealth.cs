@@ -54,6 +54,9 @@ public class EnemyHealth : MonoBehaviour
     public int DamageVersion { get; private set; }
     /// <summary>실제 체력 감소가 확정된 경우에만 알리는 코드 연결용 이벤트.</summary>
     public event System.Action Damaged;
+    public event System.Action<EnemyHealth, PlayerController, PlayerEquipmentKind, int> Defeated;
+    public PlayerController LastDamageSource { get; private set; }
+    public PlayerEquipmentKind LastDamageKind { get; private set; }
 
     /// <summary>
     /// 다른 실행 로직이 시작되기 전에 필요한 참조와 초기 상태를 준비한다.
@@ -69,6 +72,11 @@ public class EnemyHealth : MonoBehaviour
     /// 유효한 피해와 생존 상태를 검사한 뒤 체력 감소와 피격 알림을 처리한다.
     /// </summary>
     public bool TryTakeDamage(float baseDamage, EnemyHitPart part)
+    {
+        return TryTakeDamage(baseDamage, part, null, PlayerEquipmentKind.BareHands);
+    }
+
+    public bool TryTakeDamage(float baseDamage, EnemyHitPart part, PlayerController source, PlayerEquipmentKind weapon)
     {
         if (!isActiveAndEnabled || isDead || notifyingDamage || baseDamage <= 0f ||
             float.IsNaN(baseDamage) || float.IsInfinity(baseDamage)) return false;
@@ -88,6 +96,8 @@ public class EnemyHealth : MonoBehaviour
         float minimum = survivalOwner != null ? survivalHealth : 0f;
         float nextHealth = Mathf.Max(minimum, currentHealth - amount);
         if (nextHealth >= currentHealth) return false;
+        LastDamageSource = source;
+        LastDamageKind = weapon;
         currentHealth = nextHealth;
         isDead = currentHealth <= 0f;
         DamageVersion++;
@@ -97,7 +107,11 @@ public class EnemyHealth : MonoBehaviour
             onDamaged.Invoke();
             Damaged?.Invoke();
             partEvent.Invoke();
-            if (isDead) onDied.Invoke();
+            if (isDead)
+            {
+                Defeated?.Invoke(this, LastDamageSource, LastDamageKind, LifeVersion);
+                onDied.Invoke();
+            }
         }
         finally
         {
@@ -116,6 +130,8 @@ public class EnemyHealth : MonoBehaviour
         if (notifyingDamage) { resetRequested = true; return; }
         resetRequested = false;
         LifeVersion++;
+        LastDamageSource = null;
+        LastDamageKind = PlayerEquipmentKind.BareHands;
         if (maxHealth <= 0f || float.IsNaN(maxHealth) || float.IsInfinity(maxHealth)) maxHealth = 100f;
         currentHealth = maxHealth;
         isDead = false;

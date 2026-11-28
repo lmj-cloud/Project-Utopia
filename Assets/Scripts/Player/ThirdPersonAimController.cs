@@ -3,8 +3,8 @@
 /// <summary>
 /// 유효한 Humanoid에서 소총·권총 조준을 상체에 보정하고 이전 프레임의 보정을 복원한다.
 /// </summary>
-// Cinemachine 갱신 뒤, 총기의 LateUpdate 판정 전에 상체를 정렬한다.
-[DefaultExecutionOrder(50)]
+// Cinemachine Brain(100)이 출력 카메라를 갱신한 뒤, 총기 판정 전에 상체를 정렬한다.
+[DefaultExecutionOrder(120)]
 public class ThirdPersonAimController : MonoBehaviour
 {
     [Header("Player References")]
@@ -314,7 +314,7 @@ public class ThirdPersonAimController : MonoBehaviour
         // 카메라와 몸 사이의 자기 Collider 등 뒤쪽 목표로 상체를 뒤집지 않는다.
         if (Vector3.Dot(targetPoint - playerController.transform.position, playerController.transform.forward) <= 0f)
         {
-            if (playerController.CharacterAimActive) ApplyPistolCameraAim();
+            if (playerController.CharacterAimActive) ApplyPistolCameraAim(aimWeight);
             return;
         }
 
@@ -324,12 +324,16 @@ public class ThirdPersonAimController : MonoBehaviour
         // 발밑처럼 기존 조준 범위를 넘는 목표는 원래 IK 자세를 유지한다. 정렬을 위해 허리를 과하게 꺾지 않는다.
         if (requiredPitch < -maxUpAngle || requiredPitch > maxDownAngle)
         {
-            if (playerController.CharacterAimActive) ApplyPistolCameraAim();
+            if (playerController.CharacterAimActive) ApplyPistolCameraAim(aimWeight);
             return;
         }
         // 제한 각도의 마지막 10도에서는 잔여 보정을 서서히 줄여 경계에서 자세가 튀지 않게 한다.
         float pitchMargin = Mathf.Min(requiredPitch + maxUpAngle, maxDownAngle - requiredPitch);
-        float correctionWeight = aimWeight * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(pitchMargin / 10f));
+        float pointWeight = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(pitchMargin / 10f));
+        // 권총은 경계에 닿기 전부터 카메라 방향 보정으로 넘겨 회전이 한 프레임에 바뀌지 않게 한다.
+        if (playerController.CharacterAimActive && pointWeight < 1f)
+            ApplyPistolCameraAim(aimWeight * (1f - pointWeight));
+        float correctionWeight = aimWeight * pointWeight;
 
         ApplyAimCorrection(spine, 0, aimDirection, targetPoint, correctionWeight * spineShare / totalWeight);
         ApplyAimCorrection(chest, 1, aimDirection, targetPoint, correctionWeight * chestShare / totalWeight);
@@ -367,9 +371,9 @@ public class ThirdPersonAimController : MonoBehaviour
     }
 
     /// <summary>근거리 목표가 관절 범위를 넘으면 권총의 기존 카메라 방향 보정을 그대로 사용한다.</summary>
-    private void ApplyPistolCameraAim()
+    private void ApplyPistolCameraAim(float weight)
     {
-        if (!playerController.CanApplyPistolAim || pistolDirection == null) return;
+        if (weight <= 0f || !playerController.CanApplyPistolAim || pistolDirection == null) return;
         Transform targetBone = upperChest;
         int index = 2;
         if (targetBone == null) { targetBone = chest; index = 1; }
@@ -380,7 +384,7 @@ public class ThirdPersonAimController : MonoBehaviour
         Vector3 targetForward = viewRotation * Quaternion.Euler(pitch, 0f, 0f) * Vector3.forward;
         Quaternion correction = Quaternion.FromToRotation(pistolDirection.forward, targetForward);
         if (!hasPitchOffset[index]) animatedRotations[index] = targetBone.localRotation;
-        targetBone.rotation = Quaternion.Slerp(Quaternion.identity, correction, aimWeight) * targetBone.rotation;
+        targetBone.rotation = Quaternion.Slerp(Quaternion.identity, correction, weight) * targetBone.rotation;
         appliedRotations[index] = targetBone.localRotation;
         hasPitchOffset[index] = true;
     }

@@ -28,6 +28,11 @@ public class EnemyHitbox : MonoBehaviour
     /// </summary>
     public bool TryTakeDamage(float baseDamage)
     {
+        return TryTakeDamage(baseDamage, null, PlayerEquipmentKind.BareHands);
+    }
+
+    public bool TryTakeDamage(float baseDamage, PlayerController source, PlayerEquipmentKind weapon)
+    {
         if (!isActiveAndEnabled) return false;
         if (enemyHealth == null)
         {
@@ -39,6 +44,6 @@ public class EnemyHitbox : MonoBehaviour
             return false;
         }
         warnedMissingHealth = false;
-        return enemyHealth.TryTakeDamage(baseDamage, part);
+        return enemyHealth.TryTakeDamage(baseDamage, part, source, weapon);
     }
 }

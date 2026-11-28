@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>원본 S03을 수정하지 않고 공식 출발 대사와 도착 대사를 문 이벤트 앞뒤에 연결한다.</summary>
 public class Page1OfficialStory : MonoBehaviour
 {
+    [SerializeField] private MissionController missions;
     [SerializeField] private OfficialDialoguePlayer dialogue;
     [SerializeField] private S03PlayerIntegration arrival;
     [SerializeField] private InteractableObject door;
@@ -41,6 +42,7 @@ public class Page1OfficialStory : MonoBehaviour
         yield return null;
         arrival.BeginFromDoor();
         if (!arrival.IsRunning) { departing = false; door.CancelExternalInteraction(); }
+        else if (missions != null) missions.ReportSingle("P1_Exit");
     }
     public void Arrived()
     {

@@ -10,6 +10,16 @@ using UnityEngine.EventSystems;
 /// </summary>
 public class InventoryUI : MonoBehaviour
 {
+    private const int EquipmentCategory = 0;
+    private const float OpenDuration = 0.25f;
+    private const float CloseDuration = 0.18f;
+    private enum PanelState { Closed, Opening, Open, Closing }
+    private PanelState panelState;
+    private RectTransform transitionRoot;
+    private CanvasGroup transitionGroup;
+    private float transitionElapsed;
+    private float startAlpha;
+    private float startScale;
     [Header("Inventory")]
     [SerializeField] private PlayerInventory inventory;
 
@@ -63,27 +73,13 @@ public class InventoryUI : MonoBehaviour
         [System.NonSerialized] public bool active;
         [System.NonSerialized] public float alpha;
         [System.NonSerialized] public bool interactable, blocksRaycasts;
-        [System.NonSerialized] public int layoutChildCount = -1;
+        [System.NonSerialized] public float contentHeight;
+        [System.NonSerialized] public bool hasContentHeight;
     }
     [Header("Categories: 장비 / 소모품 / 정복 / 스토리 물품 / 호감도")]
     [SerializeField] private CategoryPage[] pages = new CategoryPage[5];
     [SerializeField] private RectTransform pageViewport;
-    /// <summary>
-    /// 상세 패널 애니메이션 전후에 복원할 RectTransform 배치를 보관한다.
-    /// </summary>
-    [System.Serializable]
-    private class DetailLayout
-    {
-        public RectTransform target;
-        public Vector2 positionOffset;
-        public Vector2 sizeDeltaOffset;
-        [System.NonSerialized] public Vector2 position, size;
-    }
-    [Header("Detail: 끊긴 리스트 경로만 보완 (Animator 대상 제외)")]
-    [SerializeField] private DetailLayout[] detailLayouts = new DetailLayout[0];
     [SerializeField] private RectTransform categoryTabs;
-    [SerializeField] private RectTransform[] categoryTabRects = new RectTransform[0];
-    private readonly Dictionary<RectTransform, Vector2[]> animatedLayout = new();
     private float detailProgress;
     private bool captured;
     private bool capturedTabLayout;
@@ -130,7 +126,8 @@ public class InventoryUI : MonoBehaviour
     private bool warnedCategory;
 
     public int CurrentCategory => currentCategory;
-    public bool InteractionAllowed => Application.isPlaying && IsOpen && !changingCategory && detailState != DetailState.Closing;
+    public bool InteractionAllowed => Application.isPlaying && panelState == PanelState.Open && IsOpen &&
+        !changingCategory && detailState != DetailState.Closing;
     /// <summary>기존 인벤토리의 유효한 퀵슬롯 등록 상태만 조회한다. 별도 선택 데이터를 저장하지 않는다.</summary>
     public bool IsQuickSlotAssigned(ItemData item)
     {
@@ -186,18 +183,11 @@ public class InventoryUI : MonoBehaviour
         if (quantityText != null) quantityText.raycastTarget = false;
         if (dragIcon != null) { dragIcon.raycastTarget = false; dragIcon.gameObject.SetActive(false); }
         CapturePresentation();
+        PreserveListViewports();
         if (playerPreview != null) playerPreview.raycastTarget = false;
         if (detailAnimator != null) detailAnimator.enabled = false;
         SetDetailInput(false);
         ClearDetails();
-    }
-    /// <summary>
-    /// 애니메이션 전의 RectTransform 배치 값을 보관한다.
-    /// </summary>
-    private void CaptureRect(RectTransform rect)
-    {
-        if (rect != null && !animatedLayout.ContainsKey(rect))
-            animatedLayout.Add(rect, new[] { rect.anchoredPosition, rect.sizeDelta });
     }
     /// <summary>
     /// UI의 초기 활성·표시·배치 상태를 복구용으로 보관한다.
@@ -213,12 +203,6 @@ public class InventoryUI : MonoBehaviour
                 if (page.group != null)
                 { page.alpha = page.group.alpha; page.interactable = page.group.interactable; page.blocksRaycasts = page.group.blocksRaycasts; }
             }
-        CaptureRect(detailPanel != null ? detailPanel.transform as RectTransform : null);
-        CaptureRect(categoryTabs);
-        foreach (RectTransform rect in categoryTabRects ?? System.Array.Empty<RectTransform>()) CaptureRect(rect);
-        foreach (DetailLayout layout in detailLayouts ?? System.Array.Empty<DetailLayout>())
-            if (layout != null && layout.target != null)
-            { layout.position = layout.target.anchoredPosition; layout.size = layout.target.sizeDelta; }
         if (detailAnimator != null)
         { detailUpdateMode = detailAnimator.updateMode; }
     }
@@ -240,7 +224,7 @@ public class InventoryUI : MonoBehaviour
         ClearCategoryPresentation();
         if (inventory != null) inventory.Changed -= Refresh;
         if (equipment != null) equipment.OnWeaponChanged -= EquipmentChanged;
-        if (Application.isPlaying) Close();
+        if (Application.isPlaying && IsOpen) FinishClose();
     }
 
     /// <summary>
@@ -253,8 +237,8 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     public void Toggle()
     {
-        if (IsOpen) Close();
-        else Open();
+        if (panelState == PanelState.Closing || !IsOpen) Open();
+        else Close();
     }
 
     /// <summary>
@@ -264,27 +248,24 @@ public class InventoryUI : MonoBehaviour
     public void Open()
     {
         if (!Application.isPlaying || !isActiveAndEnabled) return;
+        if (panelState == PanelState.Open || panelState == PanelState.Opening) return;
         if (inventory == null || inventoryPanel == null || slotPrefab == null || !ValidRoute(0, 4))
         {
             if (!warnedSetup) Debug.LogWarning("InventoryUI: Inventory, Panel, Slot Prefab과 카테고리 5개를 연결하세요.", this);
             warnedSetup = true;
             return;
         }
-        CapturePresentation();
-        ResetPresentation();
-        inventoryPanel.SetActive(true);
-        RebuildCategoryTabs();
-        if (!capturedTabLayout)
+        EnsureTransitionRoot();
+        if (panelState == PanelState.Closed)
         {
-            // 비활성 상태의 직렬화 좌표 대신 닫힌 UI의 실제 LayoutGroup 배치를 저장한다.
-            foreach (RectTransform rect in categoryTabRects ?? System.Array.Empty<RectTransform>())
-                if (rect != null && animatedLayout.TryGetValue(rect, out Vector2[] original))
-                { original[0] = rect.anchoredPosition; original[1] = rect.sizeDelta; }
-            capturedTabLayout = true;
+            CapturePresentation();
+            ResetPresentation();
+            SetTransitionVisual(0f, 0.96f);
+            inventoryPanel.SetActive(true);
+            Refresh();
+            if (playerInterface != null) playerInterface.SetActive(false);
         }
-        Refresh();
-        // 열기 준비가 끝난 뒤 HUD만 숨긴다. 인벤토리와 데이터는 별도 오브젝트에서 계속 동작한다.
-        if (IsOpen && playerInterface != null) playerInterface.SetActive(false);
+        BeginPanelTransition(PanelState.Opening);
     }
 
     /// <summary>
@@ -293,14 +274,85 @@ public class InventoryUI : MonoBehaviour
     [ContextMenu("Inventory/Close UI Preview")]
     public void Close()
     {
-        if (!Application.isPlaying || (!IsOpen && categoryRoutine == null && detailRoutine == null && dragSource == null)) return;
+        if (!Application.isPlaying || !IsOpen || panelState == PanelState.Closing) return;
         CancelSlotDrag();
-        if (IsOpen) closedFrame = Time.frameCount;
+        BeginPanelTransition(PanelState.Closing);
+    }
+
+    private void FinishClose()
+    {
+        panelState = PanelState.Closed;
+        closedFrame = Time.frameCount;
         ResetPresentation();
         if (inventoryPanel != null) inventoryPanel.SetActive(false);
+        SetTransitionVisual(0f, 1f);
         RestorePresentation();
-        // Tab·Esc·직접 호출 모두 같은 종료 경로에서 HUD를 복구한다.
-        if (inventoryPanel != null && !IsOpen && playerInterface != null) playerInterface.SetActive(true);
+        if (playerInterface != null) playerInterface.SetActive(true);
+    }
+
+    private void EnsureTransitionRoot()
+    {
+        if (transitionRoot != null || inventoryPanel.transform is not RectTransform panel ||
+            panel.parent is not RectTransform parent) return;
+
+        // 원래 부모와 같은 좌표계를 가진 연출 전용 부모를 런타임에 삽입한다.
+        var root = new GameObject("Inventory Presentation", typeof(RectTransform), typeof(CanvasGroup));
+        root.layer = inventoryPanel.layer;
+        transitionRoot = (RectTransform)root.transform;
+        transitionGroup = root.GetComponent<CanvasGroup>();
+        transitionRoot.SetParent(parent, false);
+        transitionRoot.SetSiblingIndex(panel.GetSiblingIndex());
+        transitionRoot.anchorMin = Vector2.zero;
+        transitionRoot.anchorMax = Vector2.one;
+        transitionRoot.pivot = parent.pivot;
+        transitionRoot.sizeDelta = Vector2.zero;
+        transitionRoot.anchoredPosition = Vector2.zero;
+        Vector3 position = panel.anchoredPosition3D;
+        panel.SetParent(transitionRoot, false);
+        panel.anchoredPosition3D = position;
+    }
+
+    private void BeginPanelTransition(PanelState target)
+    {
+        panelState = target;
+        transitionElapsed = 0f;
+        startAlpha = transitionGroup != null ? transitionGroup.alpha : 1f;
+        startScale = transitionRoot != null ? transitionRoot.localScale.x : 1f;
+        SetTransitionInput(false);
+    }
+
+    private void SetTransitionInput(bool allowed)
+    {
+        if (transitionGroup == null) return;
+        transitionGroup.interactable = allowed;
+        transitionGroup.blocksRaycasts = allowed;
+    }
+
+    private void SetTransitionVisual(float alpha, float scale)
+    {
+        if (transitionGroup != null) transitionGroup.alpha = alpha;
+        if (transitionRoot != null) transitionRoot.localScale = new Vector3(scale, scale, 1f);
+    }
+
+    private void Update()
+    {
+        if (panelState != PanelState.Opening && panelState != PanelState.Closing) return;
+        bool opening = panelState == PanelState.Opening;
+        transitionElapsed += Time.unscaledDeltaTime;
+        float t = Mathf.Clamp01(transitionElapsed / (opening ? OpenDuration : CloseDuration));
+        float remaining = 1f - t;
+        float eased = opening ? 1f - remaining * remaining * remaining : t * t * t;
+        SetTransitionVisual(Mathf.Lerp(startAlpha, opening ? 1f : 0f, eased),
+            Mathf.Lerp(startScale, opening ? 1f : 0.98f, eased));
+
+        if (t < 1f) return;
+        if (!opening)
+        {
+            FinishClose();
+            return;
+        }
+        panelState = PanelState.Open;
+        SetTransitionInput(true);
     }
 
     /// <summary>
@@ -495,6 +547,7 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     public void SelectCategory(int index)
     {
+        if (panelState != PanelState.Open) return;
         if (!Application.isPlaying || !IsOpen || !ValidRoute(currentCategory, index))
         {
             if (IsOpen && !warnedSetup) Debug.LogWarning("InventoryUI: 페이지 RectTransform/CanvasGroup, 독립 Content/ScrollRect, 카테고리를 연결하세요.", this);
@@ -531,12 +584,13 @@ public class InventoryUI : MonoBehaviour
             float duration = adjacentDuration > 0f ? adjacentDuration : distantSegmentDuration;
             float elapsed = 0f;
             float progress = 0f;
-            // Detail의 LateUpdate 배치 복원을 유지한 뒤, 전환 위치만 렌더 직전에 적용한다.
-            // 새 효과가 아니라 기존 좌우 이동·Fade의 적용 순서를 보장하는 콜백이다.
+            // 장비 페이지는 배치된 위치에서 페이드하고 나머지 페이지는 기존처럼 슬라이드한다.
             categoryPresentation = () =>
             {
-                old.panel.anchoredPosition = old.origin + Vector2.left * (direction * oldWidth * progress);
-                incoming.panel.anchoredPosition = incoming.origin + Vector2.right * (direction * nextWidth * (1f - progress));
+                if (currentCategory != EquipmentCategory)
+                    old.panel.anchoredPosition = old.origin + Vector2.left * (direction * oldWidth * progress);
+                if (next != EquipmentCategory)
+                    incoming.panel.anchoredPosition = incoming.origin + Vector2.right * (direction * nextWidth * (1f - progress));
                 old.group.alpha = 1f - progress;
                 incoming.group.alpha = progress;
             };
@@ -557,8 +611,10 @@ public class InventoryUI : MonoBehaviour
                 ClearCategoryPresentation();
             }
             if (revision != displayRevision) yield break;
-            old.group.alpha = 0f; old.panel.anchoredPosition = old.origin;
-            incoming.group.alpha = 1f; incoming.panel.anchoredPosition = incoming.origin;
+            old.group.alpha = 0f;
+            incoming.group.alpha = 1f;
+            if (currentCategory != EquipmentCategory) old.panel.anchoredPosition = old.origin;
+            if (next != EquipmentCategory) incoming.panel.anchoredPosition = incoming.origin;
             currentCategory = next;
             SetTransitionPages(currentCategory, currentCategory);
             UpdateTabs();
@@ -592,7 +648,7 @@ public class InventoryUI : MonoBehaviour
                 page.group.alpha = 0f;
                 page.group.interactable = false;
                 page.group.blocksRaycasts = false;
-                page.panel.anchoredPosition = page.origin;
+                if (i != EquipmentCategory) page.panel.anchoredPosition = page.origin;
             }
             if (page.panel.gameObject.activeSelf != isVisible) page.panel.gameObject.SetActive(isVisible);
         }
@@ -672,14 +728,13 @@ public class InventoryUI : MonoBehaviour
             AnimatorStateInfo info = detailAnimator.GetCurrentAnimatorStateInfo(0);
             AnimatorClipInfo[] clips = detailAnimator.GetCurrentAnimatorClipInfo(0);
             if (info.fullPathHash != hash || clips.Length == 0 || clips[0].clip != clip) { FailDetail(); yield break; }
-            // 위치 갱신은 Animator 평가가 끝난 LateUpdate에서 한 번만 처리한다.
             if (!detailAnimator.IsInTransition(0) && info.normalizedTime >= 1f)
             {
-                detailProgress = open ? 1f : 0f; ApplyDetailLayout();
+                detailProgress = open ? 1f : 0f;
                 detailState = open ? DetailState.Open : DetailState.Closed;
                 SetDetailInput(open);
                 detailRoutine = null; detailAnimator.enabled = false;
-                if (!open) { RestoreAnimatedLayout(); ClearDetails(); }
+                if (!open) { HideDetailVisual(); ClearDetails(); }
                 yield break;
             }
             elapsed += Time.unscaledDeltaTime;
@@ -688,23 +743,7 @@ public class InventoryUI : MonoBehaviour
         }
     }
     /// <summary>
-    /// 상세 패널의 현재 표시 상태에 맞는 레이아웃을 적용한다.
-    /// </summary>
-    private void ApplyDetailLayout()
-    {
-        foreach (DetailLayout layout in detailLayouts ?? System.Array.Empty<DetailLayout>())
-            if (layout != null && layout.target != null && !animatedLayout.ContainsKey(layout.target) && !IsDetailContent(layout.target))
-            {
-                // 현재 Open/Close 클립의 양 끝 접선이 0인 보간과 같은 곡선을 사용한다.
-                float progress = Mathf.SmoothStep(0f, 1f, detailProgress);
-                Vector2 position = layout.position + layout.positionOffset * progress;
-                Vector2 size = layout.size + layout.sizeDeltaOffset * progress;
-                if (layout.target.anchoredPosition != position) layout.target.anchoredPosition = position;
-                if (layout.target.sizeDelta != size) layout.target.sizeDelta = size;
-            }
-    }
-    /// <summary>
-    /// Detail 애니메이션이 바꾼 실제 Viewport 너비에 맞춰 고정 크기 슬롯의 열 수를 갱신한다.
+    /// 상세 전환 상태를 추적하고 목록의 스크롤 영역을 갱신한다.
     /// </summary>
     private void LateUpdate()
     {
@@ -718,8 +757,7 @@ public class InventoryUI : MonoBehaviour
             if (state.fullPathHash == expectedState)
                 detailProgress = isOpening ? Mathf.Clamp01(state.normalizedTime) : 1f - Mathf.Clamp01(state.normalizedTime);
         }
-        ApplyDetailLayout();
-        UpdateResponsiveGrids();
+        ExpandScrollableContent();
         HandleDetailOutsideClick();
     }
 
@@ -737,6 +775,7 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     private void HandleDetailOutsideClick()
     {
+        if (panelState != PanelState.Open) return;
         if ((detailState != DetailState.Open && detailState != DetailState.Opening) ||
             changingCategory || dragSource != null || detailSelectionFrame == Time.frameCount) return;
         var mouse = UnityEngine.InputSystem.Mouse.current;
@@ -771,131 +810,55 @@ public class InventoryUI : MonoBehaviour
         CloseDetails();
     }
 
-    private void UpdateResponsiveGrids()
+    private void ExpandScrollableContent()
     {
         foreach (CategoryPage page in pages ?? System.Array.Empty<CategoryPage>())
         {
-            if (page == null || page.content == null || page.scroll == null ||
-                !page.content.gameObject.activeInHierarchy) continue;
-            RectTransform content = page.content as RectTransform;
-            RectTransform viewport = page.scroll.viewport;
-            GridLayoutGroup grid = page.content.GetComponent<GridLayoutGroup>();
-            if (content == null || viewport == null || grid == null || page.scroll.content != content) continue;
+            if (page == null || page.scroll == null || page.content is not RectTransform content ||
+                !content.gameObject.activeInHierarchy || page.scroll.content != content ||
+                !content.TryGetComponent(out GridLayoutGroup grid) || !grid.isActiveAndEnabled) continue;
 
-            int childCount = CountGridChildren(content);
-            float width = GetGridWidth(page.scroll, viewport, grid, childCount);
-            if (width <= 0f || grid.cellSize.x + grid.spacing.x <= 0f) continue;
-            int columns = GetGridColumns(grid, width);
+            // 너비와 정렬은 Inspector 설정을 사용한다. 수직 Fitter가 있으면 높이도 맡긴다.
+            if (content.TryGetComponent(out ContentSizeFitter fitter) && fitter.isActiveAndEnabled &&
+                fitter.verticalFit != ContentSizeFitter.FitMode.Unconstrained) continue;
 
-            // 가운데 정렬은 열이 줄 때마다 남는 여백을 재분배해 첫 열까지 좌우 왕복시킨다.
-            // Grid 자체의 좌상단 정렬로 첫 열을 고정하고 필요한 줄바꿈은 그대로 허용한다.
-            if (grid.childAlignment != TextAnchor.UpperLeft) grid.childAlignment = TextAnchor.UpperLeft;
-            if (Mathf.Abs(content.rect.width - width) > 0.01f)
-                content.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
-            if (grid.constraint != GridLayoutGroup.Constraint.FixedColumnCount)
-                grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-            if (grid.constraintCount != columns) grid.constraintCount = columns;
-
-            page.layoutChildCount = childCount;
-            ContentSizeFitter fitter = content.GetComponent<ContentSizeFitter>();
-            if (fitter == null || !fitter.isActiveAndEnabled || fitter.verticalFit == ContentSizeFitter.FitMode.Unconstrained)
+            if (!page.hasContentHeight)
             {
-                float height = Mathf.Max(viewport.rect.height, GetGridHeight(grid, columns, childCount));
-                if (Mathf.Abs(content.rect.height - height) > 0.01f)
-                {
-                    content.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height);
-                    // 행 수 감소로 범위를 벗어날 때만 즉시 정리해 Elastic의 뒤늦은 복귀를 막는다.
-                    Vector2 position = content.anchoredPosition;
-                    float maxY = Mathf.Max(0f, height - viewport.rect.height);
-                    float clampedY = Mathf.Clamp(position.y, 0f, maxY);
-                    if (dragSource == null && !Mathf.Approximately(position.y, clampedY))
-                    {
-                        position.y = clampedY;
-                        content.anchoredPosition = position;
-                        page.scroll.StopMovement();
-                    }
-                }
+                page.contentHeight = content.sizeDelta.y;
+                page.hasContentHeight = true;
             }
+
+            // 슬롯이 공간을 더 필요로 할 때만 스크롤 콘텐츠를 확장한다.
+            float anchorHeight = content.rect.height - content.sizeDelta.y;
+            float requiredSize = Mathf.Max(page.contentHeight, grid.preferredHeight - anchorHeight);
+            if (Mathf.Abs(content.sizeDelta.y - requiredSize) > 0.01f)
+                content.sizeDelta = new Vector2(content.sizeDelta.x, requiredSize);
         }
     }
 
-    /// <summary>
-    /// ScrollRect가 Canvas 레이아웃 단계에서 결정할 최종 폭을 먼저 계산한다.
-    /// 이전 프레임의 스크롤바 유무를 읽어 17px가 뒤늦게 반영되는 현상을 방지한다.
-    /// </summary>
-    private float GetGridWidth(ScrollRect scroll, RectTransform viewport, GridLayoutGroup grid, int childCount)
-    {
-        RectTransform scrollRect = scroll.transform as RectTransform;
-        RectTransform scrollbar = scroll.verticalScrollbar != null ? scroll.verticalScrollbar.transform as RectTransform : null;
-        bool canExpand = !scroll.horizontal && scroll.vertical &&
-            scroll.verticalScrollbarVisibility == ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport &&
-            scrollRect != null && viewport.parent == scroll.transform && scrollbar != null &&
-            scrollbar.parent == scroll.transform && scroll.horizontalScrollbar == null;
-        if (!canExpand) return viewport.rect.width;
-
-        float width = scrollRect.rect.width;
-        int columns = GetGridColumns(grid, width);
-        if (GetGridHeight(grid, columns, childCount) > viewport.rect.height + 0.01f)
-            width -= scrollbar.rect.width + scroll.verticalScrollbarSpacing;
-        return Mathf.Max(0f, width);
-    }
-
-    private int GetGridColumns(GridLayoutGroup grid, float width)
-    {
-        float step = grid.cellSize.x + grid.spacing.x;
-        if (step <= 0f) return 1;
-        float usableWidth = width - grid.padding.left - grid.padding.right;
-        return Mathf.Max(1, Mathf.FloorToInt((usableWidth + grid.spacing.x) / step));
-    }
-
-    private float GetGridHeight(GridLayoutGroup grid, int columns, int childCount)
-    {
-        int rows = Mathf.CeilToInt(childCount / (float)columns);
-        return grid.padding.vertical + rows * grid.cellSize.y + Mathf.Max(0, rows - 1) * grid.spacing.y;
-    }
-
-    private int CountGridChildren(RectTransform content)
-    {
-        int count = 0;
-        for (int i = 0; i < content.childCount; i++)
-        {
-            Transform child = content.GetChild(i);
-            if (!child.gameObject.activeInHierarchy) continue;
-            if (child.TryGetComponent(out LayoutElement element) && element.ignoreLayout) continue;
-            count++;
-        }
-        return count;
-    }
-
-    private bool IsDetailContent(RectTransform target)
+    private void PreserveListViewports()
     {
         foreach (CategoryPage page in pages ?? System.Array.Empty<CategoryPage>())
         {
-            if (page != null && page.content == target) return true;
+            ScrollRect scroll = page?.scroll;
+            if (scroll == null || scroll.viewport == null) continue;
+
+            // 크기가 설정된 Viewport는 ScrollRect가 앵커와 여백을 다시 쓰지 않도록 한다.
+            // 자체 크기가 없는 Viewport는 기존 자동 확장에 맡겨 목록이 가려지지 않게 한다.
+            Rect rect = scroll.viewport.rect;
+            if (rect.width <= 0f || rect.height <= 0f) continue;
+            if (scroll.verticalScrollbarVisibility == ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport)
+                scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+            if (scroll.horizontalScrollbarVisibility == ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport)
+                scroll.horizontalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
         }
-        return false;
     }
 
-    /// <summary>
-    /// 애니메이션이 변경한 RectTransform 배치를 보관한 값으로 되돌린다.
-    /// </summary>
-    private void RestoreAnimatedLayout()
+    private void HideDetailVisual()
     {
-        foreach (var entry in animatedLayout)
-            if (entry.Key != null) { entry.Key.anchoredPosition = entry.Value[0]; entry.Key.sizeDelta = entry.Value[1]; }
-        // Animator를 멈추고 크기를 복구한 뒤, 레이아웃이 소유한 탭 위치를 다시 계산한다.
-        RebuildCategoryTabs();
         if (detailGroup != null) { detailGroup.alpha = 0f; detailGroup.interactable = false; detailGroup.blocksRaycasts = false; }
     }
-    /// <summary>
-    /// 현재 카테고리 탭 레이아웃의 갱신을 요청한다.
-    /// </summary>
-    private void RebuildCategoryTabs()
-    {
-        if (categoryTabs != null && categoryTabs.gameObject.activeInHierarchy &&
-            categoryTabs.TryGetComponent(out LayoutGroup layout) && layout.isActiveAndEnabled)
-            LayoutRebuilder.ForceRebuildLayoutImmediate(categoryTabs);
-    }
+
     /// <summary>
     /// 잘못된 상세 전환 요청을 정리하고 기본 표시 상태로 복구한다.
     /// </summary>
@@ -910,7 +873,7 @@ public class InventoryUI : MonoBehaviour
     private void ResetDetailVisuals()
     {
         if (detailAnimator != null) detailAnimator.enabled = false;
-        detailProgress = 0f; ApplyDetailLayout(); RestoreAnimatedLayout();
+        detailProgress = 0f; HideDetailVisual();
         detailState = DetailState.Closed;
     }
     /// <summary>
@@ -918,13 +881,16 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     private void RestorePresentation()
     {
-        foreach (CategoryPage page in pages ?? System.Array.Empty<CategoryPage>())
+        for (int i = 0; pages != null && i < pages.Length; i++)
+        {
+            CategoryPage page = pages[i];
             if (page != null && page.panel != null)
             {
-                page.panel.anchoredPosition = page.origin;
+                if (i != EquipmentCategory) page.panel.anchoredPosition = page.origin;
                 if (page.group != null) { page.group.alpha = page.alpha; page.group.interactable = page.interactable; page.group.blocksRaycasts = page.blocksRaycasts; }
                 page.panel.gameObject.SetActive(page.active);
             }
+        }
         if (detailAnimator != null) { detailAnimator.updateMode = detailUpdateMode; detailAnimator.enabled = false; }
     }
     /// <summary>
@@ -941,7 +907,11 @@ public class InventoryUI : MonoBehaviour
         ResetDetailVisuals(); ClearDetails();
         for (int i = 0; pages != null && i < pages.Length; i++)
             if (pages[i] != null && pages[i].panel != null && pages[i].group != null)
-            { pages[i].panel.gameObject.SetActive(i == 0); pages[i].panel.anchoredPosition = pages[i].origin; pages[i].group.alpha = i == 0 ? 1f : 0f; }
+            {
+                pages[i].panel.gameObject.SetActive(i == EquipmentCategory);
+                if (i != EquipmentCategory) pages[i].panel.anchoredPosition = pages[i].origin;
+                pages[i].group.alpha = i == EquipmentCategory ? 1f : 0f;
+            }
         SetPageInput(true); UpdateTabs();
     }
     /// <summary>

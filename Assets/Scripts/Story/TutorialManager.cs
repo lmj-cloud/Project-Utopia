@@ -44,6 +44,9 @@ public class TutorialManager : MonoBehaviour
         public string title;
         public string instruction;
         public TutorialKeyLayout keys;
+        public bool requireAllMovementKeys = true;
+        public bool requireFirearm;
+        public bool requireEquipmentKey;
         public UnityEvent onStarted = new();
         public UnityEvent onCompleted = new();
     }
@@ -75,6 +78,35 @@ public class TutorialManager : MonoBehaviour
     private bool foundStep;
     private int lastCountedFrame = -1;
     private int movementKeyMask;
+    private int keySuccessMask;
+    private bool presentationBlocked;
+    private Step equipmentSuccessStep;
+    private PlayerEquipmentKind equipmentSuccessKind;
+    private PlayerController player;
+    private PlayerCombatActions combatActions;
+    private int lastAttackRequest = -1;
+    public int CompletedKeyMask => CurrentStep != null && CurrentStep.keys == TutorialKeyLayout.WASD ? movementKeyMask : keySuccessMask;
+
+    private void Awake()
+    {
+        if (movement == null) return;
+        player = movement.GetComponent<PlayerController>();
+        combatActions = movement.GetComponent<PlayerCombatActions>();
+    }
+
+    // 거실 도착 전 가족 안내처럼, 선행 조건을 기다리는 동안 T 키도 표시를 우회하지 못한다.
+    public void SetPresentationBlocked(bool blocked) { presentationBlocked = blocked; }
+
+    // 실제 성공 이벤트를 읽는 Bridge만 호출한다. 인벤토리가 HUD를 숨겨도 같은 단계의 이력은 보존한다.
+    public void RecordKeySuccess(int index)
+    {
+        if (index < 0 || index > 7 || !running || !IsCurrentFlow || CurrentStep == null ||
+            displayState == TutorialDisplayState.Hiding || displayState == TutorialDisplayState.Stopped) return;
+        int bit = 1 << index;
+        if ((keySuccessMask & bit) != 0) return;
+        keySuccessMask |= bit;
+        Changed?.Invoke();
+    }
     public int MovementKeyMask { get { return movementKeyMask; } }
     private GameFlowStage requestedStage;
     private WeaponAssaultRifle weapon;
@@ -101,7 +133,7 @@ public class TutorialManager : MonoBehaviour
     {
         if (movement != null) movement.Succeeded += Report;
         if (melee != null) melee.Succeeded += Report;
-        if (equipment != null) { equipment.OnWeaponChanged += WeaponChanged; equipment.Succeeded += Report; WeaponChanged(equipment.CurrentWeapon); }
+        if (equipment != null) { equipment.OnWeaponChanged += WeaponChanged; equipment.Succeeded += EquipmentSucceeded; WeaponChanged(equipment.CurrentWeapon); }
         if (inventory != null) inventory.ItemAdded += ItemAdded;
         if (itemUse != null) itemUse.Succeeded += Report;
     }
@@ -114,7 +146,7 @@ public class TutorialManager : MonoBehaviour
         StopTutorial();
         if (movement != null) movement.Succeeded -= Report;
         if (melee != null) melee.Succeeded -= Report;
-        if (equipment != null) { equipment.OnWeaponChanged -= WeaponChanged; equipment.Succeeded -= Report; }
+        if (equipment != null) { equipment.OnWeaponChanged -= WeaponChanged; equipment.Succeeded -= EquipmentSucceeded; }
         if (inventory != null) inventory.ItemAdded -= ItemAdded;
         if (itemUse != null) itemUse.Succeeded -= Report;
         WeaponChanged(null);
@@ -122,17 +154,47 @@ public class TutorialManager : MonoBehaviour
     /// <summary>
     /// 이전 무기의 알림 연결을 정리하고 현재 무기의 상태 알림을 연결한다.
     /// </summary>
+    private bool EquipmentKeyPressed()
+    {
+        var keyboard = UnityEngine.InputSystem.Keyboard.current;
+        if (keyboard == null || equipment == null) return false;
+        if (equipment.CurrentKind == PlayerEquipmentKind.Dagger) return keyboard.digit3Key.wasPressedThisFrame;
+        if (equipment.CurrentKind == PlayerEquipmentKind.AssaultRifle) return keyboard.digit1Key.wasPressedThisFrame;
+        return equipment.CurrentKind == PlayerEquipmentKind.Pistol && keyboard.digit2Key.wasPressedThisFrame;
+    }
+
+    private void EquipmentSucceeded(DemoAction action, UnityEngine.Object target)
+    {
+        if (!running || CurrentStep == null || CurrentStep.action != DemoAction.Equip ||
+            target != equipment || !MatchesTarget(CurrentStep, target)) return;
+        if (CurrentStep.requireEquipmentKey && !EquipmentKeyPressed()) return;
+        // Show 중 성공한 장착도 잃지 않는다. 초기 장비나 실패 요청은 이 이벤트를 보내지 않는다.
+        equipmentSuccessStep = CurrentStep;
+        equipmentSuccessKind = equipment.CurrentKind;
+        Report(action, target);
+    }
+
     private void WeaponChanged(WeaponAssaultRifle next)
     {
-        if (weapon != null) { weapon.OnDamageApplied -= Hit; weapon.OnReloadCompleted -= Reloaded; weapon.OnFired -= Fired; }
+        if (weapon != null) { weapon.OnDamageApplied -= Hit; weapon.OnReloadCompleted -= Reloaded; weapon.OnFired -= Fired; weapon.OnReloadStarted -= ReloadStarted; }
         weapon = next;
-        if (weapon != null) { weapon.OnDamageApplied += Hit; weapon.OnReloadCompleted += Reloaded; weapon.OnFired += Fired; }
+        if (weapon != null) { weapon.OnDamageApplied += Hit; weapon.OnReloadCompleted += Reloaded; weapon.OnFired += Fired; weapon.OnReloadStarted += ReloadStarted; }
     }
     /// <summary>
     /// 현재 훈련 대상에 대한 실제 피해 성공을 튜토리얼에 보고한다.
     /// </summary>
     private void Hit(UnityEngine.Object target) => Report(DemoAction.ShotHit, target);
-    private void Fired(Vector3 position) => Report(DemoAction.ShotFired, weapon);
+    private void Fired(Vector3 position)
+    {
+        if (CanRecordCombatFeedback && CurrentStep.keys == TutorialKeyLayout.FirearmControls) RecordKeySuccess(0);
+        Report(DemoAction.ShotFired, weapon);
+    }
+    private void ReloadStarted(WeaponAssaultRifle target)
+    {
+        if (CanRecordCombatFeedback && CurrentStep.keys == TutorialKeyLayout.FirearmControls) RecordKeySuccess(2);
+    }
+    private bool CanRecordCombatFeedback => running && IsCurrentFlow && CurrentStep != null &&
+        displayState == TutorialDisplayState.Active && gameplayUI != null && gameplayUI.CanCountTutorial(this);
     /// <summary>
     /// 실제 재장전 완료를 현재 튜토리얼 조건에 보고한다.
     /// </summary>
@@ -177,6 +239,8 @@ public class TutorialManager : MonoBehaviour
     {
         currentCount = 0;
         movementKeyMask = 0;
+        keySuccessMask = 0;
+        equipmentSuccessStep = null;
         do { currentStep++; } while (currentStep < steps.Length && (steps[currentStep] == null || (!standaloneTest && steps[currentStep].stage != flow.CurrentStage)));
         if (currentStep >= steps.Length)
         {
@@ -199,7 +263,7 @@ public class TutorialManager : MonoBehaviour
     [ContextMenu("Tutorial/Request Show Current")]
     public void RequestShowCurrentTutorial()
     {
-        if (!isActiveAndEnabled || !running || changingStep || !IsCurrentFlow ||
+        if (!isActiveAndEnabled || !running || changingStep || presentationBlocked || !IsCurrentFlow ||
             displayState != TutorialDisplayState.WaitingForShow ||
             (CurrentStep?.requireRangeArrival != null && !CurrentStep.requireRangeArrival.CanStartRangeAim)) return;
         if (gameplayUI == null)
@@ -240,10 +304,22 @@ public class TutorialManager : MonoBehaviour
             gameplayUI == null || !gameplayUI.CanCountTutorial(this)) return;
         Step step = steps[currentStep];
         // WASD 키를 모두 요구하는 것은 이동 입력 학습 단계뿐이다. 도착 단계는 실제 대상 도착으로 판단한다.
-        if (step.keys == TutorialKeyLayout.WASD && step.action == DemoAction.Move && movementKeyMask != 15) return;
+        if (step.keys == TutorialKeyLayout.WASD && step.action == DemoAction.Move && step.requireAllMovementKeys && movementKeyMask != 15) return;
         if ((!standaloneTest && step.stage != flow.CurrentStage) || step.action != action ||
             !MatchesTarget(step, target)) return;
+        if (step.requireFirearm && (equipment == null ||
+            (equipment.CurrentKind != PlayerEquipmentKind.AssaultRifle && equipment.CurrentKind != PlayerEquipmentKind.Pistol))) return;
+        if (step.requireEquipmentKey && !EquipmentKeyPressed() &&
+            (equipmentSuccessStep != step || equipment == null || equipmentSuccessKind != equipment.CurrentKind)) return;
+        if (step.keys == TutorialKeyLayout.QuickSlot && action == DemoAction.Medication &&
+            (itemUse == null || !itemUse.LastSuccessfulUseWasEquipped)) return;
         if (step.checkEquipmentKind && (equipment == null || equipment.CurrentKind != step.equipmentKind)) return;
+        // 완료가 확인된 조작의 키만 녹색으로 남긴 뒤 기존 Hide 연출을 실행한다.
+        if (step.keys == TutorialKeyLayout.Interact || step.keys == TutorialKeyLayout.QuickSlot ||
+            step.keys == TutorialKeyLayout.MouseLeft || step.keys == TutorialKeyLayout.Knife)
+            RecordKeySuccess(0);
+        if (step.keys == TutorialKeyLayout.FirearmEquip && equipment != null)
+            RecordKeySuccess(equipment.CurrentKind == PlayerEquipmentKind.AssaultRifle ? 0 : 1);
         currentCount++;
         lastCountedFrame = Time.frameCount;
         bool cleared = currentCount >= Mathf.Max(1, step.requiredCount);
@@ -304,7 +380,7 @@ public class TutorialManager : MonoBehaviour
         if ((movementKeyMask & bit) != 0) return;
         movementKeyMask |= bit;
         Changed?.Invoke();
-        if (movementKeyMask == 15) Report(DemoAction.Move, CurrentStep.target);
+        if (movementKeyMask == 15 && CurrentStep.requireAllMovementKeys) Report(DemoAction.Move, CurrentStep.target);
     }
     /// <summary>
     /// 지정 대화 대상의 실제 완료를 튜토리얼에 보고한다.
@@ -319,6 +395,9 @@ public class TutorialManager : MonoBehaviour
     /// </summary>
     private void LateUpdate()
     {
+        if (CanRecordCombatFeedback && equipmentSuccessStep == CurrentStep && equipment != null &&
+            equipmentSuccessKind == equipment.CurrentKind) Report(DemoAction.Equip, equipment);
+        ObserveCombatFeedback();
         if (!running && !sequencePending) return;
         if (!IsCurrentFlow) { StopTutorial(); return; }
         if (!sequencePending) return;
@@ -330,6 +409,25 @@ public class TutorialManager : MonoBehaviour
         if (request == presentationRequest && IsCompleted && !standaloneTest && flow != null)
             flow.TryCompleteStage(stage, completedRevision, this);
     }
+    // 공격 요청의 새 ID, 실제 조준/방어 상태만 관찰한다. 전투 실행과 완료 조건은 바꾸지 않는다.
+    private void ObserveCombatFeedback()
+    {
+        bool newAttack = combatActions != null && combatActions.IsRunning && combatActions.RequestId != lastAttackRequest;
+        if (combatActions != null) lastAttackRequest = combatActions.RequestId;
+        if (!CanRecordCombatFeedback || player == null) return;
+        TutorialKeyLayout layout = CurrentStep.keys;
+        if (newAttack && combatActions.CanContinueAction && (layout == TutorialKeyLayout.MeleeTraining || layout == TutorialKeyLayout.MouseLeft))
+            RecordKeySuccess(0);
+        if (!player.CanControlPlayer) return;
+        if (layout == TutorialKeyLayout.FirearmControls && player.IsAiming) RecordKeySuccess(1);
+        if (layout == TutorialKeyLayout.MmaControls)
+        {
+            if (player.IsMmaCombatStance) RecordKeySuccess(0);
+            if (melee != null && melee.IsBlocking) RecordKeySuccess(1);
+        }
+        else if (layout == TutorialKeyLayout.Guard && melee != null && melee.IsBlocking) RecordKeySuccess(0);
+    }
+
     /// <summary>
     /// 훈련 대상의 실제 사망을 현재 튜토리얼 조건에 전달한다.
     /// </summary>
@@ -369,6 +467,10 @@ public class TutorialManager : MonoBehaviour
     {
         presentationRequest++;
         running = false;
+        presentationBlocked = false;
+        equipmentSuccessStep = null;
+        keySuccessMask = 0;
+        movementKeyMask = 0;
         IsCompleted = false;
         sequencePending = false;
         currentCount = 0;

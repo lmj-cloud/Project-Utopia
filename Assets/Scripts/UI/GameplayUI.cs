@@ -21,6 +21,9 @@ public class GameplayUI : MonoBehaviour
     [SerializeField] private string tutorialShowState = "Base Layer.TutorialShow";
     [SerializeField] private string tutorialHideState = "Base Layer.TutorialHide";
     [SerializeField, Min(1f)] private float tutorialAnimationTimeout = 10f;
+    [Header("Tutorial Layout")]
+    [SerializeField, Min(0f)] private float tutorialContentGap = 16f;
+    [SerializeField, Min(0f)] private float tutorialMinimumHeight = 353.36f;
     private Coroutine tutorialAnimation;
     private TutorialManager presentationOwner;
     private int presentationRequest;
@@ -45,6 +48,7 @@ public class GameplayUI : MonoBehaviour
     [SerializeField] private TMP_Text countText;
     [SerializeField] private TMP_Text coachText;
     [SerializeField] private TMP_Text ammoText;
+    [SerializeField] private CanvasGroup[] inventoryHiddenCombatHud = System.Array.Empty<CanvasGroup>();
     [SerializeField] private TMP_Text equipmentText;
     [SerializeField] private TMP_Text acquisitionText;
     [SerializeField] private Image healthFill;
@@ -65,6 +69,9 @@ public class GameplayUI : MonoBehaviour
     private float originalHudAlpha;
     private bool originalHudInteractable;
     private bool originalHudBlocksRaycasts;
+    private bool ammoHiddenByInventory;
+    private bool ammoWasEnabled;
+    private float[] combatHudAlpha;
     /// <summary>
     /// 다른 실행 로직이 시작되기 전에 필요한 참조와 초기 상태를 준비한다.
     /// </summary>
@@ -101,6 +108,7 @@ public class GameplayUI : MonoBehaviour
     /// </summary>
     private void OnDisable()
     {
+        UpdateCombatHudVisibility(false);
         TutorialManager owner = presentationOwner;
         int request = presentationRequest;
         CancelTutorialPresentation(owner);
@@ -140,6 +148,50 @@ public class GameplayUI : MonoBehaviour
         if (weapon == null) ammoText.text = "";
         else if (weapon.HasUnlimitedReserve) ammoText.text = $"{weapon.CurrentAmmo} / ∞";
         else ammoText.text = $"{weapon.CurrentAmmo} / {weapon.ReserveAmmo} ({weapon.TotalAmmo})";
+    }
+
+    private void LateUpdate()
+    {
+        bool inventoryOpen = inventoryUI != null && inventoryUI.IsOpen;
+        UpdateCombatHudVisibility(inventoryOpen);
+        if (ammoText == null) return;
+        bool hideAmmo = inventoryOpen;
+        if (hideAmmo == ammoHiddenByInventory) return;
+
+        // 탄약 구독과 텍스트 갱신은 계속하고 화면에 그리는 컴포넌트만 가린다.
+        if (hideAmmo)
+        {
+            ammoWasEnabled = ammoText.enabled;
+            ammoText.enabled = false;
+        }
+        else
+        {
+            ammoText.enabled = ammoWasEnabled;
+        }
+        ammoHiddenByInventory = hideAmmo;
+    }
+
+    private void UpdateCombatHudVisibility(bool inventoryOpen)
+    {
+        if (inventoryHiddenCombatHud.Length == 0 || inventoryOpen == (combatHudAlpha != null)) return;
+
+        // 체력 수치와 스토리가 제어하는 활성 상태는 그대로 두고 표시만 숨긴다.
+        if (inventoryOpen) combatHudAlpha = new float[inventoryHiddenCombatHud.Length];
+        for (int i = 0; i < inventoryHiddenCombatHud.Length; i++)
+        {
+            CanvasGroup group = inventoryHiddenCombatHud[i];
+            if (group == null) continue;
+            if (inventoryOpen)
+            {
+                combatHudAlpha[i] = group.alpha;
+                group.alpha = 0f;
+            }
+            else
+            {
+                group.alpha = combatHudAlpha[i];
+            }
+        }
+        if (!inventoryOpen) combatHudAlpha = null;
     }
     /// <summary>
     /// 장비 변경에 맞추어 인벤토리 또는 HUD의 선택 표시를 갱신한다.
@@ -236,13 +288,71 @@ public class GameplayUI : MonoBehaviour
         if (instructionText != null) instructionText.text = current.instruction;
         if (tutorialKeyImages != null)
         {
-            tutorialKeyImages.Refresh(current.keys, tutorial.MovementKeyMask);
+            tutorialKeyImages.Refresh(current.keys, tutorial.CompletedKeyMask);
+            RefreshTutorialLayout();
             if (countText != null) { countText.text = ""; countText.gameObject.SetActive(false); }
             return;
         }
+        RefreshTutorialLayout();
         string countLabel = current.action == DemoAction.ShotHit ? "명중" : "성공";
         if (countText != null) countText.text = $"단계 {step} / {tutorial.StepTotal} · {countLabel} {tutorial.CurrentCount} / {Mathf.Max(1, current.requiredCount)}";
     }
+    /// <summary>본문 길이에 맞춰 높이를 확보하고 키 안내를 아래에 배치한다. 진행 상태는 변경하지 않는다.</summary>
+    private void RefreshTutorialLayout()
+    {
+        if (tutorialPanel == null || instructionText == null) return;
+        RectTransform panel = tutorialPanel.GetComponent<RectTransform>();
+        if (panel == null) return;
+        // 원본 470×519의 비율과 헤더 장식 위치를 보존하며 필요한 경우 전체를 함께 키운다.
+        float panelHeight = tutorialMinimumHeight;
+        if (tutorialTitleText != null)
+        {
+            float originalFontSize = tutorialTitleText.fontSize;
+            bool autoSize = tutorialTitleText.enableAutoSizing;
+            tutorialTitleText.enableAutoSizing = false;
+            tutorialTitleText.fontSize = tutorialTitleText.fontSizeMin;
+            float titleWidth = tutorialTitleText.GetPreferredValues(tutorialTitleText.text,
+                Mathf.Infinity, Mathf.Infinity).x + 8f;
+            tutorialTitleText.fontSize = originalFontSize;
+            tutorialTitleText.enableAutoSizing = autoSize;
+            panelHeight = Mathf.Max(panelHeight, titleWidth / 180f * 519f);
+        }
+        for (int pass = 0; pass < 8; pass++)
+        {
+            float scale = panelHeight / 519f;
+            panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 470f * scale);
+            panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, panelHeight);
+            if (tutorialTitleText != null)
+            {
+                tutorialTitleText.rectTransform.anchoredPosition = new Vector2(68f, -24f) * scale;
+                tutorialTitleText.rectTransform.sizeDelta = new Vector2(180f * scale, Mathf.Max(30f, 40f * scale));
+            }
+            RectTransform body = instructionText.rectTransform;
+            body.anchoredPosition = new Vector2(43f, -124f) * scale;
+            float width = panel.rect.width - body.anchoredPosition.x * 2f;
+            float height = Mathf.Max(24f, Mathf.Ceil(instructionText.GetPreferredValues(
+                instructionText.text, width, Mathf.Infinity).y) + 4f);
+            body.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+            body.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height);
+            float contentBottom = -body.anchoredPosition.y + height;
+            if (tutorialKeyImages != null)
+            {
+                RectTransform keys = tutorialKeyImages.GetComponent<RectTransform>();
+                if (keys != null)
+                {
+                    float keyHeight = tutorialKeyImages.GetVisibleHeight();
+                    keys.anchoredPosition = new Vector2(body.anchoredPosition.x, -(contentBottom + tutorialContentGap));
+                    keys.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+                    keys.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, keyHeight);
+                    contentBottom += tutorialContentGap + keyHeight;
+                }
+            }
+            float requiredHeight = contentBottom + 65f * scale;
+            if (requiredHeight <= panelHeight) break;
+            panelHeight = requiredHeight;
+        }
+    }
+
     /// <summary>
     /// 현재 연결된 튜토리얼의 재시작을 요청한다.
     /// </summary>
@@ -437,7 +547,8 @@ public class GameplayUI : MonoBehaviour
         if (tutorialBackground != null)
         {
             Color normalColor = useAuthoredTutorialColor ? authoredTutorialColor : new Color(0.025f, 0.035f, 0.055f, 0.82f);
-            tutorialBackground.color = Time.unscaledTime < stepFeedbackUntil
+            // 흰색 헤더의 어두운 제목은 완료 피드백 중에도 대비를 유지한다.
+            tutorialBackground.color = !useAuthoredTutorialColor && Time.unscaledTime < stepFeedbackUntil
                 ? new Color(0.08f, 0.3f, 0.19f, 0.88f) : normalColor;
         }
     }

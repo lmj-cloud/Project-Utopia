@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// CharacterController를 통해 수평 이동, 회전, 중력, 점프, 앉기 및 회피 이동을 처리한다.
@@ -62,6 +62,7 @@ public class PlayerMovement : MonoBehaviour
     }
     public bool IsGrounded => characterController != null && characterController.isGrounded;
     public bool IsCrouching { get; private set; }
+    public float CrouchMovementSpeed => Mathf.Min(targetSpeed, crouchSpeed);
 
     /// <summary>
     /// 앉기 요청과 천장 공간을 검사하고 발 위치를 유지하며 캡슐 높이를 변경한다.
@@ -194,8 +195,16 @@ public class PlayerMovement : MonoBehaviour
         direction.y = 0f;
         facingDirection = direction;
         rotateImmediately = immediately;
-        useDirectionalTravel = immediately;
+        useDirectionalTravel = immediately || IsCrouching;
         requestedTurnSpeed = turnSpeed;
+    }
+
+    // 일반 소총 앉기 이동은 기존 비조준 이동처럼 몸을 돌리고 몸의 전방으로 이동한다.
+    public void SetTravelFacingDirection(Vector3 direction)
+    {
+        if (!IsSimulationEnabled) return;
+        SetFacingDirection(direction, false);
+        useDirectionalTravel = false;
     }
 
     /// <summary>복싱은 월드 이동 방향을 유지하며 몸만 부드럽게 회전한다. 실제 회전 소유자는 기존 UpdateRotation이다.</summary>
@@ -269,7 +278,7 @@ public class PlayerMovement : MonoBehaviour
     private void UpdateSpeed()
     {
         // 입력이 없으면 0, 있으면 걷기/달리기 목표 속도까지 변화한다.
-        float desiredSpeed = (IsCrouching ? Mathf.Min(targetSpeed, crouchSpeed) : targetSpeed) * moveDirection.magnitude;
+        float desiredSpeed = (IsCrouching ? CrouchMovementSpeed : targetSpeed) * moveDirection.magnitude;
         if (IsCrouching) currentSpeed = Mathf.Min(currentSpeed, crouchSpeed);
         float changeRate = desiredSpeed > currentSpeed ? acceleration : deceleration;
 
@@ -284,7 +293,7 @@ public class PlayerMovement : MonoBehaviour
     {
         if (useDirectionalTravel)
         {
-            // 1인칭·총기 조준·복싱 자세는 몸 회전과 별개로 요청된 월드 방향으로 이동한다.
+            // 앉기·1인칭·총기 조준·복싱 자세는 몸 회전과 별개로 요청된 월드 방향으로 이동한다.
             // 키를 떼면 마지막 이동 방향을 유지하며 감속한다.
             if (moveDirection.sqrMagnitude > 0.0001f)
                 travelDirection = moveDirection.normalized;

@@ -1,10 +1,26 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>기존 튜토리얼에 실제 수행 결과만 전달한다. 이동·시점·F 입력 실행은 PlayerController에 그대로 둔다.</summary>
 [DefaultExecutionOrder(200)]
 public class Page1TutorialBridge : MonoBehaviour
 {
+    [SerializeField] private MissionController missions;
+    [SerializeField] private NPCDialogue[] familyMembers = new NPCDialogue[0];
+    private void OnEnable()
+    {
+        foreach (NPCDialogue member in familyMembers) if (member != null) member.Started += FamilyInteractionSucceeded;
+    }
+    private void OnDisable()
+    {
+        foreach (NPCDialogue member in familyMembers) if (member != null) member.Started -= FamilyInteractionSucceeded;
+    }
+    private void FamilyInteractionSucceeded(NPCDialogue member)
+    {
+        if (tutorial != null && tutorial.IsRunning && tutorial.CurrentStep != null &&
+            tutorial.CurrentStep.action == DemoAction.Dialogue && tutorial.CurrentStep.target == this)
+            tutorial.RecordKeySuccess(0);
+    }
     [SerializeField] private PlayerController player;
     [SerializeField] private PlayerMovement movement;
     [SerializeField] private PlayerStatus status;
@@ -34,7 +50,13 @@ public class Page1TutorialBridge : MonoBehaviour
     private bool sonTalked;
     private bool daughterTalked;
     [SerializeField] private Transform livingRoomTarget;
-    public void LivingRoomArrived() { if (started && player.CanControlPlayer) livingRoomArrived = true; }
+    public void LivingRoomArrived()
+    {
+        if (!started || !player.CanControlPlayer) return;
+        livingRoomArrived = true;
+        tutorial.SetPresentationBlocked(false);
+        if (missions != null) missions.ReachedLivingRoom();
+    }
     public void SonDialogueCompleted() { sonTalked = true; }
     public void DaughterDialogueCompleted() { daughterTalked = true; }
     public bool HasPhoto { get { return photoInspected; } }
@@ -56,6 +78,7 @@ public class Page1TutorialBridge : MonoBehaviour
         if (started || tutorial == null || !isActiveAndEnabled) return;
         started = true;
         tutorial.BeginTutorial();
+        if (missions != null) missions.BeginMission("P1_LivingRoom");
         RefreshObjective();
     }
 
@@ -97,14 +120,16 @@ public class Page1TutorialBridge : MonoBehaviour
         {
             Keyboard keyboard = Keyboard.current;
             if (keyboard == null) return;
-            Vector3 displacement = position - lastPosition;
-            displacement.y = 0;
+            // 벽 앞에서도 조작 가능한 상태의 각 키 입력을 학습 성공으로 기록한다.
             Key[] keys = { Key.W, Key.A, Key.S, Key.D };
-            Vector2[] directions = { Vector2.up, Vector2.left, Vector2.down, Vector2.right };
             for (int i = 0; i < keys.Length; i++)
-                if (keyboard[keys[i]].isPressed && displacement.sqrMagnitude > .000001f &&
-                    Vector3.Dot(displacement, playerCamera.GetMoveDirection(directions[i])) > .00001f)
-                    tutorial.RecordMovementKey(i);
+                if (keyboard[keys[i]].isPressed) tutorial.RecordMovementKey(i);
+            if (tutorial.MovementKeyMask == 15 || livingRoomArrived)
+            {
+                // 키 학습만 끝났다면 거실 미션과 가족 안내는 실제 도착을 기다린다.
+                tutorial.SetPresentationBlocked(!livingRoomArrived);
+                tutorial.Report(DemoAction.Move, livingRoomTarget);
+            }
         }
         else if (step.action == DemoAction.Inspect && step.target == livingRoomTarget && livingRoomArrived)
             tutorial.Report(DemoAction.Inspect, livingRoomTarget);
@@ -112,6 +137,15 @@ public class Page1TutorialBridge : MonoBehaviour
             tutorial.Report(DemoAction.Dialogue, this);
         else if (step.action == DemoAction.DoorOpened && hasArrived)
             tutorial.Report(DemoAction.DoorOpened, this);
+    }
+
+    // 실제 현관 상호작용 토큰이 생성된 경우만 F 성공을 표시한다. 문/스토리 완료 판정은 기존대로 둔다.
+    public void DoorInteractionSucceeded(InteractableObject door)
+    {
+        if (door == null || !door.IsExternalInteractionPending || !HasCompletedFamilyTutorial ||
+            tutorial.CurrentStep == null || tutorial.CurrentStep.action != DemoAction.DoorOpened ||
+            tutorial.CurrentStep.target != this) return;
+        tutorial.RecordKeySuccess(0);
     }
 
     public void TutorialCompleted()

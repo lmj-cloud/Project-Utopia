@@ -102,7 +102,8 @@ public class EnemyExecutionTarget : MonoBehaviour
         if (!OwnsReservation(owner, id) || health.IsDead) return false;
         if (reservedAssassination && !canBeAssassinated) return false;
         if (!reservedAssassination && (!canBeFinished || finisherHealthRatio <= 0f || health.CurrentHealth / health.MaxHealth > finisherHealthRatio)) return false;
-        return health.TryTakeDamage(executionDamage, EnemyHitPart.Body);
+        return health.TryTakeDamage(executionDamage, EnemyHitPart.Body, owner.GetComponent<PlayerController>(),
+            owner.GetComponent<PlayerEquipment>().CurrentKind);
     }
 
     /// <summary>

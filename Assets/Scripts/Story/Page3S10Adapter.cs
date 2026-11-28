@@ -62,6 +62,7 @@ public class Page3S10Adapter : MonoBehaviour
     {
         if (pending || owned || completed || incoming != vehicle || !vehicle.IsOccupied || vehicle.Driver != player || story.Stage != Page3Stage.Driving) return;
         pending = true;
+        story.AccidentTriggerReached();
         StartCoroutine(WaitForFamilyDialogue());
     }
     private IEnumerator WaitForFamilyDialogue()
