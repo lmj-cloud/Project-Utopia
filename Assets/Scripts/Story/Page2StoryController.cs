@@ -9,6 +9,7 @@ public enum Page2Stage { Arrival, Intro, Combat, TraumaSequence, GlitchStunned, 
 /// <summary>기존 MMA와 S06의 성공 이벤트를 Page2 스토리 패배 흐름으로 연결한다. 피해는 기존 AI 타격만 적용한다.</summary>
 public class Page2StoryController : MonoBehaviour
 {
+    [SerializeField] private MissionController missions;
     [SerializeField] private PlayerController player;
     [SerializeField] private PlayerStatus status;
     [SerializeField] private PlayerMeleeCombat melee;
@@ -191,6 +192,7 @@ public class Page2StoryController : MonoBehaviour
         combatStarter.BeginCombat();
         if (!combatStarter.IsCombatActive || !opponent.IsTraining) { BlockGameplay(); Fail("기존 MMA 전투가 시작되지 않았습니다."); return; }
         SetStage(Page2Stage.Combat);
+        if (missions != null) missions.BeginMission("P2_Bout");
         // 구독 전에 임계값에 도달했더라도 현재 실제 체력으로 한 번 확인한다.
         KevinThresholdReached();
     }
@@ -209,6 +211,7 @@ public class Page2StoryController : MonoBehaviour
             opponentHealth == null || opponent.GetComponent<EnemyHealth>() != opponentHealth ||
             opponentHealth.IsDead || opponentHealth.MaxHealth <= 0f ||
             opponentHealth.CurrentHealth > opponentHealth.MaxHealth * .25f || TraumaCount != 0) return;
+        if (missions != null) missions.ReportSingle("P2_Bout");
         SetStage(Page2Stage.TraumaSequence);
         TraumaCount++;
         if (combatTutorial != null && combatTutorial.IsRunning) combatTutorial.StopTutorial();
