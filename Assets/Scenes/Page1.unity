@@ -10013,6 +10013,7 @@ MonoBehaviour:
   - state: Base Layer.Armature|reload_out_of_ammo@assault_rifle_01
     motion: {fileID: -3466651763160171272, guid: ad9be6ffea4a5384592d17a2e13bf35e, type: 3}
   pistolAimState: UpperLayer.PistolAim
+  useStandingPistolLowReady: 0
   punchState: null
   strongPunchState: null
   strongDaggerState: null
@@ -10162,6 +10163,7 @@ MonoBehaviour:
   requiredGlovesItem: {fileID: 0}
   requiredDaggerItem: {fileID: 0}
   melee: {fileID: 328143503}
+  equipmentDraw: {fileID: 0}
   allowUnmodelledMeleeForTests: 1
 --- !u!114 &328143510
 MonoBehaviour:
@@ -10376,6 +10378,7 @@ MonoBehaviour:
   inventoryUI: {fileID: 3700000545}
   storyProgress: {fileID: 1978145293}
   gameplayUI: {fileID: 18264475}
+  medicineNotice: {fileID: 0}
   quickSlotWheel: {fileID: 3700000930}
   quickSlotKey: 19
   tutorial: {fileID: 1077904077}
@@ -60241,7 +60244,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!225 &1796341803
 CanvasGroup:
   m_ObjectHideFlags: 0
@@ -72535,7 +72538,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &3700000001
 RectTransform:
   m_ObjectHideFlags: 0
@@ -76423,9 +76426,9 @@ RectTransform:
   m_Father: {fileID: 3700000182}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 0, y: 0}
+  m_SizeDelta: {x: -17, y: 0}
   m_Pivot: {x: 0, y: 1}
 --- !u!222 &3700000188
 CanvasRenderer:
@@ -76732,8 +76735,8 @@ RectTransform:
   m_Children: []
   m_Father: {fileID: 3700000200}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMin: {x: 0, y: 0.5}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 20, y: 20}
   m_Pivot: {x: 0.5, y: 0.5}
@@ -83451,9 +83454,9 @@ RectTransform:
   - {fileID: 3700000484}
   m_Father: {fileID: 3700000470}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
-  m_AnchoredPosition: {x: 0, y: 0}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 192, y: -100}
   m_SizeDelta: {x: 384, y: 150}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &3700000476
@@ -83816,9 +83819,9 @@ RectTransform:
   - {fileID: 3700000497}
   m_Father: {fileID: 3700000470}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
-  m_AnchoredPosition: {x: 0, y: 0}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 576, y: -100}
   m_SizeDelta: {x: 384, y: 150}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &3700000489
@@ -84181,9 +84184,9 @@ RectTransform:
   - {fileID: 3700000510}
   m_Father: {fileID: 3700000470}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
-  m_AnchoredPosition: {x: 0, y: 0}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 960, y: -100}
   m_SizeDelta: {x: 384, y: 150}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &3700000502
@@ -84546,9 +84549,9 @@ RectTransform:
   - {fileID: 3700000523}
   m_Father: {fileID: 3700000470}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
-  m_AnchoredPosition: {x: 0, y: 0}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 1344, y: -100}
   m_SizeDelta: {x: 384, y: 150}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &3700000515
@@ -84911,9 +84914,9 @@ RectTransform:
   - {fileID: 3700000536}
   m_Father: {fileID: 3700000470}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
-  m_AnchoredPosition: {x: 0, y: 0}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 1728, y: -100}
   m_SizeDelta: {x: 384, y: 150}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &3700000528

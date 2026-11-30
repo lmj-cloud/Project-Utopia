@@ -75,8 +75,25 @@ public class PlayerAnimatorController : MonoBehaviour
     private bool isKnifeUpperActive;
     private int equipmentDrawLayer = -1;
     private int equipmentDrawState;
+    private int equipmentDrawDestination;
+    private bool isPreparingEquipmentDrawPose;
     private bool equipmentDrawRestorePending;
     private bool IsEquipmentDrawPlaying => equipmentDrawLayer >= 0;
+    internal bool IsPreparingEquipmentDrawPose => IsEquipmentDrawPlaying && isPreparingEquipmentDrawPose;
+    internal float EquipmentAimWeight => IsPreparingEquipmentDrawPose && playerController != null &&
+        playerController.WantsEquipmentAimPose ? 1f - thirdPersonAnimator.GetLayerWeight(equipmentDrawLayer) : 0f;
+    private const float KnifeTacticalBlendSeconds = .12f;
+    private const float KnifeDirectionBlendSeconds = .06f;
+    private static readonly string[] KnifeDirectionParameters =
+    {
+        "KnifeStepForward", "KnifeStepForwardRight", "KnifeStepRight", "KnifeStepBackwardRight",
+        "KnifeStepBackward", "KnifeStepBackwardLeft", "KnifeStepLeft", "KnifeStepForwardLeft"
+    };
+    private static readonly int[] GunAimGaitOffsetFrames = { 23, 25, 21, 9, 8, 9, 12, 23 };
+    private readonly float[] knifeDirectionWeights = { 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f };
+    private readonly float[] knifeDirectionVelocities = new float[8];
+    private float knifeTacticalWeight;
+    internal bool UsesKnifeTacticalDirectionBlend { get; private set; }
 
     private int KnifeLayerIndex
     {
@@ -259,11 +276,14 @@ public class PlayerAnimatorController : MonoBehaviour
     private bool isReloading;
     private bool isDefending;
     private string activeUpperState;
+    private Page4RifleAimPresentation rifleAimPresentation;
     private const string RifleCrouchAimState = "UpperLayer.RifleCrouchAim";
+    private const string StandingRifleAimState = "UpperLayer.Page4RifleAim";
     private const string PistolCrouchAimState = "UpperLayer.PistolCrouchAim";
     private const float FireEnterBlendSeconds = 0.05f;
     private const float FireRecoveryBlendSeconds = 0.1f;
     private const float StandingPistolPoseBlendSeconds = 0.1f;
+    private const float StandingRiflePoseBlendSeconds = 0.14f;
     private float fireLayerBlendElapsed = -1f;
     [SerializeField] private string pistolAimState = "UpperLayer.PistolAim";
     [SerializeField] private bool useStandingPistolLowReady;
@@ -403,7 +423,9 @@ public class PlayerAnimatorController : MonoBehaviour
     public void OnHit()
     {
         if (PreservesBoxingActionOnDamage) return;
+        bool interruptedDraw = IsEquipmentDrawPlaying;
         if (equipment != null) equipment.CancelEquipmentDraw();
+        if (interruptedDraw && !IsDead) equipmentDrawRestorePending = true;
         bool scriptedHit = scriptedVictimCombat != null && scriptedVictimCombat.CanReceiveScriptedMmaAttacks;
         if ((AnimationPoseLocked && !scriptedHit) || IsDead || lastHitFrame == Time.frameCount) return;
         if (HasThirdPersonMotion(hitState))
@@ -648,12 +670,20 @@ public class PlayerAnimatorController : MonoBehaviour
     void Awake()
     {
         playerController = GetComponent<PlayerController>();
+        rifleAimPresentation = GetComponent<Page4RifleAimPresentation>();
         scriptedVictimCombat = GetComponent<PlayerMeleeCombat>();
         status = GetComponent<PlayerStatus>();
         movement = GetComponent<PlayerMovement>();
         equipment = GetComponent<PlayerEquipment>();
         if (firstPersonAnimator != null) firstPersonAnimator.enabled = false;
         PrepareAnimator(thirdPersonAnimator);
+        UsesKnifeTacticalDirectionBlend = true;
+        foreach (string parameter in KnifeDirectionParameters)
+        {
+            if (HasParameter(thirdPersonAnimator, parameter, AnimatorControllerParameterType.Float)) continue;
+            UsesKnifeTacticalDirectionBlend = false;
+            break;
+        }
         if (useBoxingHitLayer && thirdPersonAnimator != null)
             boxingHitLayer = thirdPersonAnimator.GetLayerIndex(BoxingHitLayer);
     }
@@ -749,6 +779,11 @@ public class PlayerAnimatorController : MonoBehaviour
     /// </summary>
     public void OnAiming(bool isAiming)
     {
+        if (IsEquipmentDrawPlaying)
+        {
+            SetBool("IsAim", IsPreparingEquipmentDrawPose && playerController != null && playerController.WantsEquipmentAimPose);
+            return;
+        }
         SetBool("IsAim", UseThirdPersonAimPose(isAiming));
     }
 
@@ -764,12 +799,18 @@ public class PlayerAnimatorController : MonoBehaviour
         return characterAimActive && (!UsesStandingPistolLowReady() || (playerController != null && playerController.IsAiming));
     }
 
+    private bool WantsCurrentAimPose => playerController != null && (IsEquipmentDrawPlaying
+        ? IsPreparingEquipmentDrawPose && playerController.WantsEquipmentAimPose
+        : UseThirdPersonAimPose(playerController.CharacterAimActive));
+
     /// <summary>
     /// 현재 총기의 상체 발사 상태를 요청한다.
     /// </summary>
     public void OnFire()
     {
         if (AnimationPoseLocked || IsDead) return;
+        // Page4 조준 사격은 실제 탄마다 Additive 반동을 얹는다. 기존 절대 자세 발사 클립은 다른 상태에서 사용한다.
+        if (rifleAimPresentation != null && rifleAimPresentation.HandlesAimRecoil) return;
 
         string fireState = Names.thirdPersonFire;
         if (activeUpperState == fireState && thirdPersonAnimator != null)
@@ -793,7 +834,13 @@ public class PlayerAnimatorController : MonoBehaviour
         isReloading = true;
         SetBool("IsReload", true);
         // 3인칭 재장전은 직접 재생만 사용해 Trigger와 이중 진입하지 않는다.
-        if (!AnimationPoseLocked && !IsDead) StartUpperLayer(Names.thirdPersonReloadState);
+        if (AnimationPoseLocked || IsDead) return;
+
+        // Page4 기립 권총은 현재 조준 자세에서 재장전으로 이어지게 한다.
+        float blendSeconds = 0f;
+        if (UsesStandingPistolLowReady() && playerController != null && playerController.IsAiming && activeUpperState != null)
+            blendSeconds = StandingPistolPoseBlendSeconds;
+        StartUpperLayer(Names.thirdPersonReloadState, blendSeconds);
     }
 
     /// <summary>
@@ -873,18 +920,55 @@ public class PlayerAnimatorController : MonoBehaviour
         RestoreReloadPose();
         // 기존 일반 이동 Tree는 0, MMA 전투의 복싱 Tree는 1로 선택한다.
         SetFloat("MmaCombat", UsesMmaCombatLocomotion ? 1f : 0f);
-        SetFloat("KnifeTactical", playerController != null && playerController.IsKnifeCombatStance ? 1f : 0f);
+        UpdateKnifeTacticalWeight();
         SetBool("IsDead", IsDead);
         if (!IsEquipmentDrawPlaying && equipment != null &&
             HasParameter(thirdPersonAnimator, weaponParameter, AnimatorControllerParameterType.Int))
             thirdPersonAnimator.SetInteger(weaponParameter, (int)equipment.CurrentKind);
         if (movement != null && movement.IsSimulationEnabled) SetBool("IsGrounded", movement.IsGrounded);
-        if (!IsEquipmentDrawPlaying) UpdateUpperLayer();
+        if (!IsEquipmentDrawPlaying || IsPreparingEquipmentDrawPose) UpdateUpperLayer();
         else if (thirdPersonWeaponLayer >= 0 && thirdPersonWeaponLayer < thirdPersonAnimator.layerCount)
         {
             float weight = thirdPersonAnimator.GetLayerWeight(thirdPersonWeaponLayer);
             thirdPersonAnimator.SetLayerWeight(thirdPersonWeaponLayer, Mathf.MoveTowards(weight, 0f, Time.deltaTime / .08f));
         }
+    }
+
+    private void UpdateKnifeTacticalWeight()
+    {
+        bool requested = playerController != null && (playerController.IsKnifeCombatStance ||
+            (IsPreparingEquipmentDrawPose && playerController.WantsEquipmentKnifePose));
+        float weight = requested ? 1f : 0f;
+        if (UsesKnifeTacticalDirectionBlend)
+            weight = Mathf.MoveTowards(knifeTacticalWeight, weight, Time.deltaTime / KnifeTacticalBlendSeconds);
+        knifeTacticalWeight = weight;
+        SetFloat("KnifeTactical", knifeTacticalWeight);
+    }
+
+    internal void SetKnifeTacticalDirection(Vector2 direction)
+    {
+        if (!UsesKnifeTacticalDirectionBlend || AnimationPoseLocked || direction.sqrMagnitude < .01f) return;
+
+        // 방향 클립끼리 가중치를 섞는다. 실제 속도로 선택하는 정지 클립에는 반전 좌표가 전달되지 않는다.
+        float sector = GetDirectionSector(direction);
+        int lowerSector = Mathf.FloorToInt(sector);
+        int from = lowerSector % KnifeDirectionParameters.Length;
+        int to = (from + 1) % KnifeDirectionParameters.Length;
+        float fraction = sector - lowerSector;
+        for (int i = 0; i < KnifeDirectionParameters.Length; i++)
+        {
+            float target = 0f;
+            if (i == from) target = 1f - fraction;
+            else if (i == to) target = fraction;
+            knifeDirectionWeights[i] = Mathf.SmoothDamp(knifeDirectionWeights[i], target,
+                ref knifeDirectionVelocities[i], KnifeDirectionBlendSeconds);
+            thirdPersonAnimator.SetFloat(KnifeDirectionParameters[i], knifeDirectionWeights[i]);
+        }
+    }
+
+    private static float GetDirectionSector(Vector2 direction)
+    {
+        return Mathf.Repeat(Mathf.Atan2(direction.x, direction.y) * Mathf.Rad2Deg / 45f, 8f);
     }
     /// <summary>
     /// 상태 경로와 바인딩 및 Controller Clip 참조가 실제로 일치하는지 확인한다.
@@ -967,7 +1051,7 @@ public class PlayerAnimatorController : MonoBehaviour
         if (upperResetPending) ResetUpperLayer();
         // 조준 자세의 상체만 이동 위에 겹친다. 재장전과 발사 후 조준 중이면 다시 복구한다.
         string requestedAimState = null;
-        if (equipment != null && playerController != null && UseThirdPersonAimPose(playerController.CharacterAimActive))
+        if (equipment != null && WantsCurrentAimPose)
         {
             if (equipment.CurrentKind == PlayerEquipmentKind.Pistol)
             {
@@ -975,10 +1059,23 @@ public class PlayerAnimatorController : MonoBehaviour
                 if (useStandingPistolLowReady && movement != null && movement.IsCrouching && HasThirdPersonMotion(PistolCrouchAimState))
                     requestedAimState = PistolCrouchAimState;
             }
-            // 조준 자세가 Base Layer에 포함된 Controller에서는 발사 후 상체 레이어를 끈다.
+            else if (rifleAimPresentation != null && (rifleAimPresentation.UsesStandingAim ||
+                (IsPreparingEquipmentDrawPose && rifleAimPresentation.AppliesToCurrentRifle &&
+                    movement != null && !movement.IsCrouching)))
+                requestedAimState = StandingRifleAimState;
             else if (equipment.CurrentKind == PlayerEquipmentKind.AssaultRifle && movement != null && movement.IsCrouching &&
                 CanPlay(thirdPersonAnimator, RifleCrouchAimState, thirdPersonWeaponLayer))
                 requestedAimState = RifleCrouchAimState;
+        }
+        bool page4Rifle = rifleAimPresentation != null && rifleAimPresentation.AppliesToCurrentRifle;
+        if (page4Rifle && (activeUpperState == StandingRifleAimState ||
+            (activeUpperState == null && requestedAimState == StandingRifleAimState)))
+        {
+            if (requestedAimState == RifleCrouchAimState)
+                StartUpperLayer(requestedAimState, StandingRiflePoseBlendSeconds);
+            else
+                BlendUpperAim(StandingRifleAimState, requestedAimState == StandingRifleAimState, StandingRiflePoseBlendSeconds);
+            return;
         }
         bool standingPistol = UsesStandingPistolLowReady();
         if ((activeUpperState == pistolAimState && requestedAimState == PistolCrouchAimState) ||
@@ -991,7 +1088,7 @@ public class PlayerAnimatorController : MonoBehaviour
         if (standingPistol && (activeUpperState == pistolAimState ||
             (activeUpperState == null && requestedAimState == pistolAimState)))
         {
-            BlendStandingPistolAim(requestedAimState == pistolAimState);
+            BlendUpperAim(pistolAimState, requestedAimState == pistolAimState, StandingPistolPoseBlendSeconds);
             return;
         }
         if (useStandingPistolLowReady && movement != null && movement.IsCrouching &&
@@ -1020,7 +1117,7 @@ public class PlayerAnimatorController : MonoBehaviour
             // 기존 복귀 전환이 끝날 때까지 레이어를 유지한다. 조준 복귀도 같은 시간 동안 연결한다.
             if (upper.normalizedTime < 1f) return;
             if (requestedAimState != null) StartUpperLayer(requestedAimState, FireRecoveryBlendSeconds);
-            else if (standingPistol) FadeStandingPistolUpperLayer();
+            else if (standingPistol) FadeUpperAim(StandingPistolPoseBlendSeconds);
             else if (!transitioning)
             {
                 if (CanPlay(thirdPersonAnimator, upperNeutralState, thirdPersonWeaponLayer))
@@ -1034,10 +1131,11 @@ public class PlayerAnimatorController : MonoBehaviour
         bool reload = activeUpperState == rifleAnimations.thirdPersonReloadState || activeUpperState == pistolAnimations.thirdPersonReloadState;
         bool guard = activeUpperState == guardState;
         aimPose = IsUpperAimPose(activeUpperState);
-        if (standingPistol && reload && !isReloading)
+        if ((standingPistol || requestedAimState == StandingRifleAimState) && reload && !isReloading)
         {
-            if (requestedAimState != null) StartUpperLayer(requestedAimState, StandingPistolPoseBlendSeconds);
-            else FadeStandingPistolUpperLayer();
+            float blendSeconds = standingPistol ? StandingPistolPoseBlendSeconds : StandingRiflePoseBlendSeconds;
+            if (requestedAimState != null) StartUpperLayer(requestedAimState, blendSeconds);
+            else FadeUpperAim(blendSeconds);
             return;
         }
         if ((reload && !isReloading) || upper.IsName(upperNeutralState) ||
@@ -1051,38 +1149,39 @@ public class PlayerAnimatorController : MonoBehaviour
 
     private bool IsUpperAimPose(string state)
     {
-        return state != null && (state == pistolAimState || state == PistolCrouchAimState || state == RifleCrouchAimState);
+        return state != null && (state == pistolAimState || state == PistolCrouchAimState ||
+            state == RifleCrouchAimState || state == StandingRifleAimState);
     }
 
-    private void BlendStandingPistolAim(bool isAimRequested)
+    private void BlendUpperAim(string state, bool isAimRequested, float blendSeconds)
     {
         if (!isAimRequested)
         {
-            FadeStandingPistolUpperLayer();
+            FadeUpperAim(blendSeconds);
             return;
         }
 
         if (activeUpperState == null)
         {
-            if (!HasThirdPersonMotion(pistolAimState)) return;
-            activeUpperState = pistolAimState;
+            if (!HasThirdPersonMotion(state)) return;
+            activeUpperState = state;
             upperStartedFrame = Time.frameCount;
-            PlayState(thirdPersonAnimator, pistolAimState, thirdPersonWeaponLayer, 0f);
+            PlayState(thirdPersonAnimator, state, thirdPersonWeaponLayer, 0f);
         }
 
         // 전환 도중 입력이 바뀌어도 현재 상체 가중치에서 이어진다.
         fireLayerBlendElapsed = -1f;
         float weight = thirdPersonAnimator.GetLayerWeight(thirdPersonWeaponLayer);
         thirdPersonAnimator.SetLayerWeight(thirdPersonWeaponLayer,
-            Mathf.MoveTowards(weight, 1f, Time.deltaTime / StandingPistolPoseBlendSeconds));
+            Mathf.MoveTowards(weight, 1f, Time.deltaTime / blendSeconds));
     }
 
-    private void FadeStandingPistolUpperLayer()
+    private void FadeUpperAim(float blendSeconds)
     {
-        // 빈 Neutral 포즈를 섞기 전에 레이어를 내려 현재 Base의 낮은 자세로 복귀한다.
+        // 빈 Neutral 포즈를 섞기 전에 레이어를 내려 현재 Base의 자세로 복귀한다.
         fireLayerBlendElapsed = -1f;
         float weight = thirdPersonAnimator.GetLayerWeight(thirdPersonWeaponLayer);
-        float nextWeight = Mathf.MoveTowards(weight, 0f, Time.deltaTime / StandingPistolPoseBlendSeconds);
+        float nextWeight = Mathf.MoveTowards(weight, 0f, Time.deltaTime / blendSeconds);
         if (nextWeight <= 0f) ResetUpperLayer();
         else thirdPersonAnimator.SetLayerWeight(thirdPersonWeaponLayer, nextWeight);
     }
@@ -1119,6 +1218,8 @@ public class PlayerAnimatorController : MonoBehaviour
 
         equipmentDrawState = state;
         equipmentDrawLayer = layer;
+        equipmentDrawDestination = 0;
+        isPreparingEquipmentDrawPose = false;
         equipmentDrawRestorePending = false;
         activeUpperState = null;
         isKnifeUpperActive = false;
@@ -1158,18 +1259,26 @@ public class PlayerAnimatorController : MonoBehaviour
 
         if (HasParameter(thirdPersonAnimator, weaponParameter, AnimatorControllerParameterType.Int))
             thirdPersonAnimator.SetInteger(weaponParameter, (int)equipment.CurrentKind);
+        if (IsEquipmentDrawPlaying)
+        {
+            isPreparingEquipmentDrawPose = true;
+            SetBool("IsAim", WantsCurrentAimPose);
+        }
         RestoreLocomotion(true, blendSeconds);
     }
 
-    internal void EndEquipmentDraw(bool restoreLocomotion)
+    internal void EndEquipmentDraw(bool restoreLocomotion, bool completed)
     {
         if (!IsEquipmentDrawPlaying) return;
 
+        bool keepDestination = completed && IsPreparingEquipmentDrawPose && equipmentDrawDestination != 0;
         if (thirdPersonAnimator != null && thirdPersonAnimator.isInitialized)
             thirdPersonAnimator.SetLayerWeight(equipmentDrawLayer, 0f);
         equipmentDrawLayer = -1;
         equipmentDrawState = 0;
-        upperResetPending = true;
+        equipmentDrawDestination = 0;
+        isPreparingEquipmentDrawPose = false;
+        if (!keepDestination) upperResetPending = true;
         if (restoreLocomotion) BlendEquipmentDrawLocomotion();
     }
 
@@ -1182,7 +1291,7 @@ public class PlayerAnimatorController : MonoBehaviour
         string group = kind == PlayerEquipmentKind.AssaultRifle ? "Rifle" : kind == PlayerEquipmentKind.Pistol ? "Pistol" :
             kind == PlayerEquipmentKind.Dagger ? "Knife" : kind == PlayerEquipmentKind.Gloves ? "MMA" : "Default";
         bool crouch = movement != null && movement.IsCrouching;
-        bool aim = playerController != null && UseThirdPersonAimPose(playerController.CharacterAimActive) &&
+        bool aim = WantsCurrentAimPose &&
             (kind == PlayerEquipmentKind.AssaultRifle || kind == PlayerEquipmentKind.Pistol);
         string path = "Base Layer." + group + "." + (crouch ? (aim ? "CrouchAimLocomotion" : "CrouchLocomotion") : aim ? "AimLocomotion" : "Locomotion");
         if (!HasLocomotionMotion(path))
@@ -1202,6 +1311,9 @@ public class PlayerAnimatorController : MonoBehaviour
             {
                 current = thirdPersonAnimator.GetNextAnimatorStateInfo(0);
             }
+            // 후반에 입력이 바뀔 때만 새 목적지를 요청한다. 진행 중인 전환의 시계를 매 프레임 초기화하지 않는다.
+            if (IsPreparingEquipmentDrawPose && equipmentDrawDestination == hash) return;
+            if (IsPreparingEquipmentDrawPose) equipmentDrawDestination = hash;
             if (current.fullPathHash != hash)
             {
                 // 장착 상체가 내려가는 동안 현재 보행 주기 위치에서 새 장비의 이동 자세를 섞는다.
@@ -1250,11 +1362,18 @@ public class PlayerAnimatorController : MonoBehaviour
             offset = Mathf.Lerp(12f, 11f, runWeight) / 48f;
         else if (state == Animator.StringToHash("Base Layer.Pistol.Locomotion"))
         {
-            // Page4 권총은 걷기와 달리기의 좌우 착지 위상이 같으므로 장착 복귀 기준도 함께 쓴다.
-            offset = (useStandingPistolLowReady ? 11f : Mathf.Lerp(11f, 13f, runWeight)) / 48f;
+            // Page4 비조준 권총은 소총과 같은 걷기·달리기 지지 발 위상을 쓴다.
+            offset = (useStandingPistolLowReady ? Mathf.Lerp(12f, 11f, runWeight) : Mathf.Lerp(11f, 13f, runWeight)) / 48f;
         }
         else if (state == Animator.StringToHash("Base Layer.Knife.Locomotion"))
             offset = -1f / 48f;
+        else if (UsesKnifeTacticalDirectionBlend && (state == Animator.StringToHash("Base Layer.Rifle.AimLocomotion") ||
+            state == Animator.StringToHash("Base Layer.Pistol.AimLocomotion")))
+        {
+            // 소총과 권총의 조준 보행에서 같은 지지 발 위상으로 들어간다.
+            int sector = Mathf.RoundToInt(GetDirectionSector(new Vector2(moveHorizontal, moveVertical))) % KnifeDirectionParameters.Length;
+            offset = GunAimGaitOffsetFrames[sector] / 48f;
+        }
         else
         {
             offset = 0f;

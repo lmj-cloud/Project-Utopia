@@ -941,6 +941,37 @@ AnimatorStateMachine:
   m_ExitPosition: {x: 1600, y: 0, z: 0}
   m_ParentStateMachinePosition: {x: -320, y: -140, z: 0}
   m_DefaultState: {fileID: 900000000000000061}
+--- !u!206 &-1637082816053648022
+BlendTree:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Knife Tactical Idle Walk
+  m_Childs:
+  - serializedVersion: 2
+    m_Motion: {fileID: 7400000, guid: 86f800e85b7ca974aaf0f3379cbf1f36, type: 2}
+    m_Threshold: 0
+    m_Position: {x: 0, y: 0}
+    m_TimeScale: 1
+    m_CycleOffset: 0
+    m_DirectBlendParameter: Blend
+    m_Mirror: 0
+  - serializedVersion: 2
+    m_Motion: {fileID: 907987855755325705}
+    m_Threshold: 1
+    m_Position: {x: 0, y: 0}
+    m_TimeScale: 1
+    m_CycleOffset: 0
+    m_DirectBlendParameter: Blend
+    m_Mirror: 0
+  m_BlendParameter: Speed
+  m_BlendParameterY: Blend
+  m_MinThreshold: 0
+  m_MaxThreshold: 1
+  m_UseAutomaticThresholds: 0
+  m_NormalizedBlendValues: 0
+  m_BlendType: 0
 --- !u!1107 &-1541082924470276314
 AnimatorStateMachine:
   serializedVersion: 6
@@ -1219,7 +1250,7 @@ BlendTree:
     m_DirectBlendParameter: Blend
     m_Mirror: 0
   - serializedVersion: 2
-    m_Motion: {fileID: 907987855755325705}
+    m_Motion: {fileID: -1637082816053648022}
     m_Threshold: 1
     m_Position: {x: 0, y: 0}
     m_TimeScale: 1
@@ -1393,6 +1424,54 @@ AnimatorController:
     m_DefaultBool: 0
     m_Controller: {fileID: 9100000}
   - m_Name: RifleCrouchWalkWeight
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepForward
+    m_Type: 1
+    m_DefaultFloat: 1
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepForwardRight
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepRight
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepBackwardRight
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepBackward
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepBackwardLeft
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepLeft
+    m_Type: 1
+    m_DefaultFloat: 0
+    m_DefaultInt: 0
+    m_DefaultBool: 0
+    m_Controller: {fileID: 9100000}
+  - m_Name: KnifeStepForwardLeft
     m_Type: 1
     m_DefaultFloat: 0
     m_DefaultInt: 0
@@ -4257,7 +4336,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.1
+  m_TransitionDuration: 0.15
   m_TransitionOffset: 0
   m_ExitTime: 1
   m_HasExitTime: 0
@@ -4359,7 +4438,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.1
+  m_TransitionDuration: 0.15
   m_TransitionOffset: 0
   m_ExitTime: 1
   m_HasExitTime: 0
@@ -10519,84 +10598,76 @@ BlendTree:
   m_Name: Knife Tactical 8 Directions
   m_Childs:
   - serializedVersion: 2
-    m_Motion: {fileID: 7400000, guid: 86f800e85b7ca974aaf0f3379cbf1f36, type: 2}
-    m_Threshold: 0
-    m_Position: {x: 0, y: 0}
-    m_TimeScale: 1
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
-    m_Mirror: 0
-  - serializedVersion: 2
     m_Motion: {fileID: 7400000, guid: f6bf4edcfbc1d4949b54ad4176ff8bd7, type: 2}
     m_Threshold: 0
     m_Position: {x: 0, y: 1}
     m_TimeScale: 0.745
     m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
-    m_Mirror: 0
-  - serializedVersion: 2
-    m_Motion: {fileID: 7400000, guid: 33fdb7bb623a8de43ab73d39db42533e, type: 2}
-    m_Threshold: 0
-    m_Position: {x: 0, y: -1}
-    m_TimeScale: 0.8
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
-    m_Mirror: 0
-  - serializedVersion: 2
-    m_Motion: {fileID: 7400000, guid: 350e4510945daad48883b08f9c273400, type: 2}
-    m_Threshold: 0
-    m_Position: {x: -1, y: 0}
-    m_TimeScale: 1.079
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
-    m_Mirror: 0
-  - serializedVersion: 2
-    m_Motion: {fileID: 7400000, guid: 2b877fc7e9d1c9c48866a9b09fb19dc6, type: 2}
-    m_Threshold: 0
-    m_Position: {x: 1, y: 0}
-    m_TimeScale: 1.567
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
-    m_Mirror: 0
-  - serializedVersion: 2
-    m_Motion: {fileID: 7400000, guid: 73d6c843549111144af7389869f23ac2, type: 2}
-    m_Threshold: 0
-    m_Position: {x: -1, y: 1}
-    m_TimeScale: 0.643
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
+    m_DirectBlendParameter: KnifeStepForward
     m_Mirror: 0
   - serializedVersion: 2
     m_Motion: {fileID: 7400000, guid: 45e0fb03678efb6479937b6251b2c60b, type: 2}
     m_Threshold: 0
     m_Position: {x: 1, y: 1}
     m_TimeScale: 1.309
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
+    m_CycleOffset: 0.104166664
+    m_DirectBlendParameter: KnifeStepForwardRight
     m_Mirror: 0
   - serializedVersion: 2
-    m_Motion: {fileID: 7400000, guid: b64aa9eb1bf2f4441911f26c26f155d2, type: 2}
+    m_Motion: {fileID: 7400000, guid: 2b877fc7e9d1c9c48866a9b09fb19dc6, type: 2}
     m_Threshold: 0
-    m_Position: {x: -1, y: -1}
-    m_TimeScale: 0.737
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
+    m_Position: {x: 1, y: 0}
+    m_TimeScale: 1.567
+    m_CycleOffset: 0.083333336
+    m_DirectBlendParameter: KnifeStepRight
     m_Mirror: 0
   - serializedVersion: 2
     m_Motion: {fileID: 7400000, guid: 851468570bdf3ac439540747a4cecb1d, type: 2}
     m_Threshold: 0
     m_Position: {x: 1, y: -1}
     m_TimeScale: 0.841
-    m_CycleOffset: 0
-    m_DirectBlendParameter: Blend
+    m_CycleOffset: 0.104166664
+    m_DirectBlendParameter: KnifeStepBackwardRight
+    m_Mirror: 0
+  - serializedVersion: 2
+    m_Motion: {fileID: 7400000, guid: 33fdb7bb623a8de43ab73d39db42533e, type: 2}
+    m_Threshold: 0
+    m_Position: {x: 0, y: -1}
+    m_TimeScale: 0.8
+    m_CycleOffset: 0.5
+    m_DirectBlendParameter: KnifeStepBackward
+    m_Mirror: 0
+  - serializedVersion: 2
+    m_Motion: {fileID: 7400000, guid: b64aa9eb1bf2f4441911f26c26f155d2, type: 2}
+    m_Threshold: 0
+    m_Position: {x: -1, y: -1}
+    m_TimeScale: 0.737
+    m_CycleOffset: 0.5833333
+    m_DirectBlendParameter: KnifeStepBackwardLeft
+    m_Mirror: 0
+  - serializedVersion: 2
+    m_Motion: {fileID: 7400000, guid: 350e4510945daad48883b08f9c273400, type: 2}
+    m_Threshold: 0
+    m_Position: {x: -1, y: 0}
+    m_TimeScale: 1.079
+    m_CycleOffset: 0.5833333
+    m_DirectBlendParameter: KnifeStepLeft
+    m_Mirror: 0
+  - serializedVersion: 2
+    m_Motion: {fileID: 7400000, guid: 73d6c843549111144af7389869f23ac2, type: 2}
+    m_Threshold: 0
+    m_Position: {x: -1, y: 1}
+    m_TimeScale: 0.643
+    m_CycleOffset: 0.5833333
+    m_DirectBlendParameter: KnifeStepForwardLeft
     m_Mirror: 0
   m_BlendParameter: MoveX
   m_BlendParameterY: MoveY
   m_MinThreshold: 0
   m_MaxThreshold: 1
   m_UseAutomaticThresholds: 0
-  m_NormalizedBlendValues: 0
-  m_BlendType: 2
+  m_NormalizedBlendValues: 1
+  m_BlendType: 4
 --- !u!1102 &1648240672630977636
 AnimatorState:
   serializedVersion: 6
@@ -10859,6 +10930,9 @@ AnimatorStateMachine:
   - serializedVersion: 1
     m_State: {fileID: 209259756523190878}
     m_Position: {x: 720, y: 65, z: 0}
+  - serializedVersion: 1
+    m_State: {fileID: 7304061009496631806}
+    m_Position: {x: 580, y: 400, z: 0}
   m_ChildStateMachines: []
   m_AnyStateTransitions: []
   m_EntryTransitions: []
@@ -10943,7 +11017,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: 5f527bb33e450d24bb5ef56285661fe7, type: 2}
     m_Threshold: 0
     m_Position: {x: 0, y: 1}
-    m_TimeScale: 0.78125
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -10951,7 +11025,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: 6c99b0deae6eb904595d29ed1353fd64, type: 2}
     m_Threshold: 0
     m_Position: {x: 1, y: 1}
-    m_TimeScale: 0.8333333
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -10959,7 +11033,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: d6d9b910a48faf14d9034c4d3e4719b1, type: 2}
     m_Threshold: 0
     m_Position: {x: 1, y: 0}
-    m_TimeScale: 1.0204082
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -10967,7 +11041,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: 686afee1761a2824193fa7c13d85f1e7, type: 2}
     m_Threshold: 0
     m_Position: {x: 1, y: -1}
-    m_TimeScale: 0.862069
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -10975,7 +11049,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: de3293ff53935194596ddd02db3a2d63, type: 2}
     m_Threshold: 0
     m_Position: {x: 0, y: -1}
-    m_TimeScale: 0.8333333
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -10983,7 +11057,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: bb33ec52ccdfdf5418ebeeebb9d22b21, type: 2}
     m_Threshold: 0
     m_Position: {x: -1, y: -1}
-    m_TimeScale: 0.862069
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -10991,7 +11065,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: bee6b224a2f2feb43858337e884467e0, type: 2}
     m_Threshold: 0
     m_Position: {x: -1, y: 0}
-    m_TimeScale: 1.0204082
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -10999,7 +11073,7 @@ BlendTree:
     m_Motion: {fileID: 7400000, guid: e93dc7ca433a0e146b4f2f4c89dd27b6, type: 2}
     m_Threshold: 0
     m_Position: {x: -1, y: 1}
-    m_TimeScale: 0.8333333
+    m_TimeScale: 0.522
     m_CycleOffset: 0
     m_DirectBlendParameter: MoveX
     m_Mirror: 0
@@ -11120,6 +11194,32 @@ BlendTree:
   m_UseAutomaticThresholds: 0
   m_NormalizedBlendValues: 0
   m_BlendType: 0
+--- !u!1102 &7304061009496631806
+AnimatorState:
+  serializedVersion: 6
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Page4RifleAim
+  m_Speed: 1
+  m_CycleOffset: 0
+  m_Transitions: []
+  m_StateMachineBehaviours: []
+  m_Position: {x: 50, y: 50, z: 0}
+  m_IKOnFeet: 0
+  m_WriteDefaultValues: 0
+  m_Mirror: 0
+  m_SpeedParameterActive: 0
+  m_MirrorParameterActive: 0
+  m_CycleOffsetParameterActive: 0
+  m_TimeParameterActive: 0
+  m_Motion: {fileID: 7400000, guid: e079cc41e54a65048bcb234bb7accb81, type: 2}
+  m_Tag: 
+  m_SpeedParameter: 
+  m_MirrorParameter: 
+  m_CycleOffsetParameter: 
+  m_TimeParameter: 
 --- !u!1102 &7645280895408947131
 AnimatorState:
   serializedVersion: 6
@@ -11135,9 +11235,10 @@ AnimatorState:
   - {fileID: 900000000000000109}
   - {fileID: 900000000000000110}
   - {fileID: 900000000000000472}
-  m_StateMachineBehaviours: []
+  m_StateMachineBehaviours:
+  - {fileID: 9165213448556818666}
   m_Position: {x: 50, y: 50, z: 0}
-  m_IKOnFeet: 0
+  m_IKOnFeet: 1
   m_WriteDefaultValues: 1
   m_Mirror: 0
   m_SpeedParameterActive: 0
@@ -11422,7 +11523,7 @@ MonoBehaviour:
   - anklePosition: {x: 0, y: 0, z: 0}
     toePosition: {x: 0.00020672902, y: 0.00043260827, z: 0.000025848614}
     toeWeight: 1
-  holdLateralSteps: 1
+  holdLateralSteps: 0
 --- !u!1102 &8663754000506085807
 AnimatorState:
   serializedVersion: 6
@@ -11449,3 +11550,204 @@ AnimatorState:
   m_MirrorParameter: 
   m_CycleOffsetParameter: 
   m_TimeParameter: 
+--- !u!114 &9165213448556818666
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f02aabbd58644dd40b59d4be5fe33380, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Page4PistolAimFootContact
+  leftSole:
+  - anklePosition: {x: 0.0013295636, y: 0.00031400798, z: 0.0002227092}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00013616266, y: -0.00039528907, z: -0.00074626756}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00040569328, y: -0.00029090742, z: 0.00047042908}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0008145407, y: -0.00018966467, z: -0.00044628468}
+    toeWeight: 1
+  - anklePosition: {x: 0.001427552, y: -0.0015678689, z: 0.00046392967}
+    toePosition: {x: 0.00007737942, y: -0.00038488413, z: 0.0004559284}
+    toeWeight: 0.9977777
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0007959265, y: -0.00018941215, z: 0.00021395866}
+    toeWeight: 1
+  - anklePosition: {x: 0.001320125, y: 0.00004550561, z: -0.0006639637}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0.0012777215, y: 0.000526664, z: -0.00011350188}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0.0014663372, y: -0.0014480324, z: -0.00007712666}
+    toePosition: {x: 0.00019579186, y: -0.00042762476, z: -0.00008514338}
+    toeWeight: 0.93613315
+  - anklePosition: {x: 0.0014705689, y: -0.0015373402, z: -0.0007467819}
+    toePosition: {x: 0.00010628864, y: -0.00042896497, z: -0.00075478444}
+    toeWeight: 0.7327085
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0005481418, y: -0.00029082375, z: -0.0006111081}
+    toeWeight: 1
+  - anklePosition: {x: 0.0012443108, y: 0.0005736272, z: 0.0000874597}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0010439176, y: 0.00003576499, z: -0.0000700818}
+    toeWeight: 1
+  - anklePosition: {x: 0.0013759749, y: -0.000003897853, z: 0.0002548712}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0.0011671408, y: 0.00064786297, z: -0.00029208072}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0005383401, y: -0.00024943284, z: 0.0004422975}
+    toeWeight: 1
+  - anklePosition: {x: 0.0012066769, y: 0.00047608966, z: -0.0005332892}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0.0014272267, y: -0.0014651759, z: 0.0004515709}
+    toePosition: {x: 0.00018002575, y: -0.00038793535, z: 0.00044355384}
+    toeWeight: 0.9310819
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00094186346, y: 0.0000050647404, z: 0.00024603156}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00011898095, y: -0.00041045513, z: -0.000687298}
+    toeWeight: 1
+  - anklePosition: {x: 0.0013143506, y: 0.00039887245, z: 0.00018173791}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00016142812, y: -0.00034649108, z: 0.00048391873}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00090617, y: -0.00014266385, z: -0.000056209145}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.000930364, y: 0.00011008002, z: -0.00039324776}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00073382375, y: -0.00024196705, z: -0.0003812508}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0009962055, y: -0.000011950318, z: -0.0002688631}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0007029744, y: -0.00022837173, z: 0.0002858046}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00088068057, y: -0.000028453453, z: 0.0003060685}
+    toeWeight: 1
+  - anklePosition: {x: 0.0013813656, y: -0.00028974615, z: -0.0006574913}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0.0010509932, y: 0.0007399279, z: -0.00012722003}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0010250817, y: 0.000050790426, z: 0.00006268896}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.0010282454, y: 0.00017495191, z: -0.00017413544}
+    toeWeight: 1
+  - anklePosition: {x: 0.001208277, y: 0.0006378529, z: -0.000012753838}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  rightSole:
+  - anklePosition: {x: -0.001357101, y: -0.00039318495, z: -0.00030204505}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: -0.0015320402, y: 0.0015080869, z: 0.00069295993}
+    toePosition: {x: -0.00013350659, y: 0.0004913724, z: 0.0007009527}
+    toeWeight: 0.9862504
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00030783276, y: 0.00035557905, z: -0.0005220016}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.000671407, y: 0.00028081218, z: -0.00035830008}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.000798085, y: 0.00024906348, z: 0.00042931768}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00032165897, y: 0.00041876253, z: 0.0006436054}
+    toeWeight: 1
+  - anklePosition: {x: -0.0015172429, y: 0.0014429461, z: 0.000020672833}
+    toePosition: {x: -0.0001992051, y: 0.00047866913, z: 0.00002867708}
+    toeWeight: 0.9977873
+  - anklePosition: {x: -0.0013382249, y: -0.00025939237, z: 0.00050557236}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: -0.0014699928, y: 0.001479173, z: -0.00050639565}
+    toePosition: {x: -0.00016463439, y: 0.00043021078, z: -0.0004983929}
+    toeWeight: 0.82747996
+  - anklePosition: {x: -0.0013247576, y: -0.0005314574, z: -0.000011057052}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: -0.0013998245, y: -0.00008493352, z: -0.00037231267}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: -0.0012603338, y: -0.00049580465, z: 0.00041134437}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.0008559979, y: 0.00021190217, z: -0.00017013561}
+    toeWeight: 1
+  - anklePosition: {x: -0.0012535113, y: -0.0006388301, z: -0.000114646806}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: -0.0014386509, y: 0.00026466796, z: 0.00056026387}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: -0.00006160878, y: 0.0004271877, z: -0.0005070702}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00055346766, y: 0.00029338582, z: -0.00046937005}
+    toeWeight: 1
+  - anklePosition: {x: -0.0012154853, y: -0.0006639456, z: 0.00015007975}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.0009502062, y: 0.00004311459, z: -0.00025469912}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.0008869563, y: 0.00021030898, z: 0.0001302538}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00010915053, y: 0.00045811187, z: 0.0007015956}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00043885465, y: 0.00038640967, z: 0.00061083306}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.0009862264, y: 0.00006883161, z: 0.0002614417}
+    toeWeight: 1
+  - anklePosition: {x: -0.0014184945, y: 0.000011851188, z: -0.00036159638}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: -0.0014747056, y: 0.0013670428, z: -0.00047222245}
+    toePosition: {x: -0.0002765437, y: 0.00043860945, z: -0.00046420266}
+    toeWeight: 0.6222494
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00071963685, y: 0.00030009076, z: 0.00036059896}
+    toeWeight: 1
+  - anklePosition: {x: -0.0012881345, y: -0.00057110016, z: -0.00021303413}
+    toePosition: {x: 0, y: 0, z: 0}
+    toeWeight: 0
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00017810546, y: 0.0003888778, z: -0.00052593654}
+    toeWeight: 1
+  - anklePosition: {x: 0, y: 0, z: 0}
+    toePosition: {x: 0.00020672902, y: 0.00043260827, z: 0.000025848614}
+    toeWeight: 1
+  holdLateralSteps: 0

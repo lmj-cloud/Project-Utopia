@@ -84849,30 +84849,6 @@ PrefabInstance:
       propertyPath: playerCameraController
       value: 
       objectReference: {fileID: 1368553489}
-    - target: {fileID: 2684928809954255269, guid: 4e3f14be3d419144b839edabc5759b9d, type: 3}
-      propertyPath: requiredStoryFlag
-      value: Page3MedicineNoticeAccepted
-      objectReference: {fileID: 0}
-    - target: {fileID: 2684928809954255269, guid: 4e3f14be3d419144b839edabc5759b9d, type: 3}
-      propertyPath: onConditionFailed.m_PersistentCalls.m_Calls.Array.size
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 2684928809954255269, guid: 4e3f14be3d419144b839edabc5759b9d, type: 3}
-      propertyPath: onConditionFailed.m_PersistentCalls.m_Calls.Array.data[0].m_Target
-      value: 
-      objectReference: {fileID: 1511419255}
-    - target: {fileID: 2684928809954255269, guid: 4e3f14be3d419144b839edabc5759b9d, type: 3}
-      propertyPath: onConditionFailed.m_PersistentCalls.m_Calls.Array.data[0].m_CallState
-      value: 2
-      objectReference: {fileID: 0}
-    - target: {fileID: 2684928809954255269, guid: 4e3f14be3d419144b839edabc5759b9d, type: 3}
-      propertyPath: onConditionFailed.m_PersistentCalls.m_Calls.Array.data[0].m_MethodName
-      value: OpenForMedicine
-      objectReference: {fileID: 0}
-    - target: {fileID: 2684928809954255269, guid: 4e3f14be3d419144b839edabc5759b9d, type: 3}
-      propertyPath: onConditionFailed.m_PersistentCalls.m_Calls.Array.data[0].m_TargetAssemblyTypeName
-      value: Page3MedicineNotice, Assembly-CSharp
-      objectReference: {fileID: 0}
     - target: {fileID: 2821502876311120508, guid: 4e3f14be3d419144b839edabc5759b9d, type: 3}
       propertyPath: m_Sprite
       value: 
@@ -89603,7 +89579,7 @@ MonoBehaviour:
   inventoryUI: {fileID: 769235535}
   storyProgress: {fileID: 1511419246}
   gameplayUI: {fileID: 254863644}
-  medicineNotice: {fileID: 1511419255}
+  medicineNotice: {fileID: 0}
   quickSlotWheel: {fileID: 1883741471}
   quickSlotKey: 19
   tutorial: {fileID: 52917903}
@@ -107628,7 +107604,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!224 &1630397353
 RectTransform:
   m_ObjectHideFlags: 0

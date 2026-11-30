@@ -11,6 +11,9 @@ public class ThirdPersonAimController : MonoBehaviour
     [SerializeField] private PlayerController playerController;
     [SerializeField] private PlayerCameraController cameraController;
     [SerializeField] private WeaponAssaultRifle weapon;
+    [Tooltip("연결한 경우 우클릭 조준의 상체와 시선은 이 출력 카메라의 중앙 방향을 사용한다.")]
+    [SerializeField] private Camera visualAimCamera;
+    [SerializeField] private Page4FirearmAimPose frontalAimPose;
 
     [Header("Animator IK")]
     [Tooltip("Base Layer = 0. UpperLayer도 IK Pass를 켜고, 가중치가 있을 때만 마지막 레이어에서 한 번 보정한다.")]
@@ -72,23 +75,44 @@ public class ThirdPersonAimController : MonoBehaviour
     private Transform spine;
     private Transform chest;
     private Transform upperChest;
+    private Transform neck;
     private float currentPitch;
     private float aimWeight;
     private int appliedFrame = -1;
-    private readonly Quaternion[] animatedRotations = new Quaternion[3];
-    private readonly Quaternion[] appliedRotations = new Quaternion[3];
-    private readonly bool[] hasPitchOffset = new bool[3];
+    private bool isCameraAimPose;
+    private const int PistolNeckOffset = 3;
+    private const int PistolHeadOffset = 4;
+    private const float PistolGazeLimit = 12f;
+    private const float CrouchedPistolGazeLimit = 34f;
+    private const float PistolGazeBlendSeconds = .075f;
+    private readonly Quaternion[] animatedRotations = new Quaternion[5];
+    private readonly Quaternion[] appliedRotations = new Quaternion[5];
+    private readonly bool[] hasPitchOffset = new bool[5];
+    private bool hasCheckedPistolFaceAxis;
+    private Vector3 pistolFaceAxis;
+    private float pistolGazeYaw;
+    private float pistolGazeVelocity;
 
     // 재장전은 조준 Pitch와 분리하고 실제 총구의 수평 방향만 현재 Player Root에 맞춘다.
     private bool CanApplyReloadFacing => playerController != null && playerController.CanUseWeapons &&
         playerController.CurrentWeapon != null && playerController.CurrentWeapon.IsReloading;
+    private float EquipmentAimWeight => playerAnimator != null ? playerAnimator.EquipmentAimWeight : 0f;
+    private float EffectiveAimWeight => playerAnimator != null && playerAnimator.IsPreparingEquipmentDrawPose
+        ? aimWeight * EquipmentAimWeight : aimWeight;
+    private bool CanApplyPistolPose => playerController != null && (playerController.CanApplyPistolAim ||
+        (EquipmentAimWeight > 0f && playerController.CurrentWeapon != null &&
+            playerController.CurrentWeapon.WeaponName == WeaponName.Pistol));
 
     private bool CanApplyPitch => playerController != null &&
-        (playerController.CanApplyRifleAim || playerController.CanApplyPistolAim || CanApplyReloadFacing) &&
+        (playerController.CanApplyRifleAim || CanApplyPistolPose || CanApplyReloadFacing || EquipmentAimWeight > 0f) &&
         (playerController.CurrentWeapon != null && playerController.CurrentWeapon.WeaponName == WeaponName.Pistol ||
             weapon == null || weapon == playerController.CurrentWeapon) &&
         cameraController != null && cameraController.isActiveAndEnabled && cameraController.IsThirdPerson &&
         animator != null && animator.isActiveAndEnabled && animator.runtimeAnimatorController != null;
+
+    private bool CanAlignCrouchedPistolGaze => visualAimCamera != null && playerMovement != null && playerMovement.IsCrouching;
+    private bool CanAlignPistolGaze => head != null && playerAnimator != null && CanApplyPistolPose &&
+        (playerAnimator.UsesStandingPistolLowReady() || CanAlignCrouchedPistolGaze) && !playerAnimator.IsHitReacting;
 
     /// <summary>
     /// 다른 실행 로직이 시작되기 전에 필요한 참조와 초기 상태를 준비한다.
@@ -122,6 +146,7 @@ public class ThirdPersonAimController : MonoBehaviour
         spine = animator.GetBoneTransform(HumanBodyBones.Spine);
         chest = animator.GetBoneTransform(HumanBodyBones.Chest);
         upperChest = animator.GetBoneTransform(HumanBodyBones.UpperChest);
+        neck = animator.GetBoneTransform(HumanBodyBones.Neck);
         head = animator.GetBoneTransform(HumanBodyBones.Head);
         playerAnimator = playerController.GetComponent<PlayerAnimatorController>();
         playerMovement = playerController.GetComponent<PlayerMovement>();
@@ -136,8 +161,14 @@ public class ThirdPersonAimController : MonoBehaviour
     {
         // Remove only our still-present offset before this frame's animation evaluates.
         // An Animator/Timeline pose already written by another owner is left untouched.
+        if (frontalAimPose != null) frontalAimPose.RestoreTorso();
         RestorePitchOffsets();
         if (!CanApplyPitch) ResetPitchState();
+        if (!CanAlignPistolGaze || (aimWeight <= 0f && !playerController.IsAiming && EquipmentAimWeight <= 0f))
+        {
+            pistolGazeYaw = 0f;
+            pistolGazeVelocity = 0f;
+        }
     }
 
     /// <summary>
@@ -165,12 +196,18 @@ public class ThirdPersonAimController : MonoBehaviour
         bool isReloading = CanApplyReloadFacing;
         // 재장전 클립이 총을 들어 올리는 자연스러운 동작은 보존한다.
         float targetPitch = isReloading ? 0f : Mathf.Clamp(cameraController.Pitch, -maxUpAngle, maxDownAngle);
-        bool requested = isReloading || playerController.WantsRifleAimCorrection || playerController.WantsPistolAimCorrection;
+        bool hasAimInput = playerController.CharacterAimActive || EquipmentAimWeight > 0f;
+        bool requested = isReloading || playerController.WantsRifleAimCorrection || playerController.WantsPistolAimCorrection ||
+            EquipmentAimWeight > 0f;
         aimWeight = Mathf.MoveTowards(aimWeight, requested ? 1f : 0f, aimBlendSpeed * Time.deltaTime);
+        // 우클릭을 놓아도 자세가 완전히 빠질 때까지 같은 기준을 사용한다.
+        isCameraAimPose = visualAimCamera != null && aimWeight > 0f &&
+            (playerController.IsAiming || EquipmentAimWeight > 0f || isCameraAimPose);
         if (requested) currentPitch = Mathf.MoveTowards(currentPitch, targetPitch, pitchSpeed * Time.deltaTime);
         else if (aimWeight <= 0f) currentPitch = 0f;
 
-        if (aimWeight <= 0f)
+        float poseWeight = EffectiveAimWeight;
+        if (poseWeight <= 0f)
             return;
 
         float spineShare = GetAvailableWeight(spine, spineWeight);
@@ -181,12 +218,12 @@ public class ThirdPersonAimController : MonoBehaviour
             return;
 
         // UpperChest가 없는 모델도 남은 뼈가 조준 각도를 나누어 담당한다.
-        float pitchToApply = isReloading ? 0f : currentPitch * aimWeight;
-        if (!isReloading && playerController.CanApplyPistolAim && playerController.CharacterAimActive && pistolDirection != null)
+        float pitchToApply = isReloading ? 0f : currentPitch * poseWeight;
+        if (!isReloading && CanApplyPistolPose && hasAimInput && pistolDirection != null)
         {
             // 권총 준비 자세에 포함된 총열의 상하 각도까지 반영한다. 공유 Pitch 상태를 바꾸지 않아 소총 전환에 영향을 주지 않는다.
             float barrelElevation = Mathf.Asin(Mathf.Clamp(pistolDirection.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
-            pitchToApply = Mathf.Clamp(currentPitch + barrelElevation, -maxUpAngle, maxDownAngle) * aimWeight;
+            pitchToApply = Mathf.Clamp(currentPitch + barrelElevation, -maxUpAngle, maxDownAngle) * poseWeight;
         }
         Vector3 worldPitchAxis = playerController.transform.right;
         float yawToApply = 0f;
@@ -201,7 +238,7 @@ public class ThirdPersonAimController : MonoBehaviour
             Vector3 cameraForward = isReloading ? playerController.transform.forward : cameraController.Forward;
             if (barrelForward.sqrMagnitude > 0.001f)
                 yawToApply = Mathf.Clamp(Vector3.SignedAngle(barrelForward, cameraForward, Vector3.up),
-                    -maxYawCorrection, maxYawCorrection) * aimWeight;
+                    -maxYawCorrection, maxYawCorrection) * poseWeight;
         }
 
         ApplyPitch(HumanBodyBones.Spine, spine, pitchToApply * spineShare / totalWeight, worldPitchAxis, 0, yawToApply * spineShare / totalWeight);
@@ -292,19 +329,89 @@ public class ThirdPersonAimController : MonoBehaviour
     }
 
     /// <summary>
-    /// Humanoid 평가 뒤 실제 총구에서 사격 목표로 향하는 잔여 오차를 상체에 나누어 적용한다.
+    /// Humanoid 평가와 출력 카메라 갱신 뒤 화면에 보이는 총구와 시선의 방향을 정렬한다.
     /// </summary>
     private void LateUpdate()
     {
-        if (!CanApplyPitch || CanApplyReloadFacing ||
-            aimWeight <= 0f || appliedFrame != Time.frameCount) return;
+        float poseWeight = EffectiveAimWeight;
+        if (!CanApplyPitch || poseWeight <= 0f || appliedFrame != Time.frameCount)
+        {
+            if (frontalAimPose != null) frontalAimPose.ResetBlend();
+            return;
+        }
 
         WeaponAssaultRifle currentWeapon = playerController.CurrentWeapon;
         Transform aimDirection = currentWeapon != null && currentWeapon.WeaponName == WeaponName.Pistol
             ? pistolDirection : rifleDirection;
-        if (aimDirection == null || currentWeapon == null ||
-            !currentWeapon.TryGetAimTarget(out Vector3 targetPoint)) return;
+        if (aimDirection == null || currentWeapon == null) return;
+        bool isReloading = CanApplyReloadFacing;
 
+        if (isCameraAimPose && visualAimCamera != null)
+        {
+            // 충돌점의 깊이가 바뀌어도 화면 중앙 광선의 방향은 같다. 실제 발사 목표는 총기에서 계산한다.
+            Vector3 viewDirection = visualAimCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)).direction;
+            Vector3 viewForward = Vector3.ProjectOnPlane(viewDirection, Vector3.up);
+            if (viewForward.sqrMagnitude < 0.0001f) viewForward = cameraController.Forward;
+            float frontalWeight = 0f;
+            if (frontalAimPose != null)
+            {
+                bool requested = !isReloading && (playerController.IsAiming || EquipmentAimWeight > 0f);
+                if (playerAnimator != null && playerAnimator.IsHitReacting) frontalAimPose.ResetBlend();
+                else frontalWeight = frontalAimPose.UpdateBlend(requested, poseWeight);
+            }
+
+            // 재장전이 시작되면 남은 조준 보정만 부드럽게 걷어내고 재장전의 양손 자세를 사용한다.
+            float visualWeight = isReloading ? frontalWeight : poseWeight;
+            if (visualWeight <= 0f) return;
+            ApplyVisualAimDirection(aimDirection, viewDirection, viewForward, visualWeight);
+            if (!isReloading && CanAlignPistolGaze)
+            {
+                float gazeLimit = CanAlignCrouchedPistolGaze ? CrouchedPistolGazeLimit : PistolGazeLimit;
+                ApplyPistolGaze(viewForward, gazeLimit);
+            }
+            if (frontalWeight > 0f)
+            {
+                // 카메라에 맞춘 기존 파지를 기준으로 삼고, 이 뒤에는 흉곽을 총열에 맞춰 다시 돌리지 않는다.
+                frontalAimPose.Apply(viewForward.normalized, currentWeapon.WeaponName, frontalWeight, !isReloading);
+            }
+            return;
+        }
+
+        if (isReloading) return;
+        if (!currentWeapon.TryGetAimTarget(out Vector3 targetPoint)) return;
+        ApplyFinalAimTarget(aimDirection, targetPoint, poseWeight);
+        if (CanAlignPistolGaze) ApplyPistolGaze(GetTargetGazeDirection(targetPoint), PistolGazeLimit);
+    }
+
+    private void ApplyVisualAimDirection(Transform aimDirection, Vector3 viewDirection, Vector3 viewForward, float poseWeight)
+    {
+        float spineShare = GetAvailableWeight(spine, spineWeight);
+        float chestShare = GetAvailableWeight(chest, chestWeight);
+        float upperChestShare = GetAvailableWeight(upperChest, upperChestWeight);
+        float totalWeight = spineShare + chestShare + upperChestShare;
+        if (totalWeight <= 0f) return;
+
+        // 총열의 수평·상하 오차만 구해 애니메이션 자세 위에 더한다. 몸통 축을 정면으로 덮어쓰지 않는다.
+        Vector3 barrelForward = aimDirection.forward;
+        Vector3 barrelHorizontal = Vector3.ProjectOnPlane(barrelForward, Vector3.up);
+        float yaw = 0f;
+        if (barrelHorizontal.sqrMagnitude >= 0.0001f)
+            yaw = Mathf.Clamp(Vector3.SignedAngle(barrelHorizontal, viewForward, Vector3.up), -maxYawCorrection, maxYawCorrection);
+        Quaternion yawRotation = Quaternion.AngleAxis(yaw, Vector3.up);
+        Vector3 pitchAxis = Vector3.Cross(Vector3.up, yawRotation * barrelHorizontal);
+        if (pitchAxis.sqrMagnitude < 0.0001f) pitchAxis = Vector3.Cross(Vector3.up, viewForward);
+
+        float viewPitch = -Mathf.Asin(Mathf.Clamp(viewDirection.y, -1f, 1f)) * Mathf.Rad2Deg;
+        float targetPitch = Mathf.Clamp(viewPitch, -maxUpAngle, maxDownAngle);
+        float barrelPitch = -Mathf.Asin(Mathf.Clamp(barrelForward.y, -1f, 1f)) * Mathf.Rad2Deg;
+        Quaternion correction = Quaternion.AngleAxis(targetPitch - barrelPitch, pitchAxis.normalized) * yawRotation;
+        ApplyAimRotation(spine, 0, correction, poseWeight * spineShare / totalWeight);
+        ApplyAimRotation(chest, 1, correction, poseWeight * chestShare / totalWeight);
+        ApplyAimRotation(upperChest, 2, correction, poseWeight * upperChestShare / totalWeight);
+    }
+
+    private void ApplyFinalAimTarget(Transform aimDirection, Vector3 targetPoint, float poseWeight)
+    {
         float spineShare = GetAvailableWeight(spine, spineWeight);
         float chestShare = GetAvailableWeight(chest, chestWeight);
         float upperChestShare = GetAvailableWeight(upperChest, upperChestWeight);
@@ -314,7 +421,7 @@ public class ThirdPersonAimController : MonoBehaviour
         // 카메라와 몸 사이의 자기 Collider 등 뒤쪽 목표로 상체를 뒤집지 않는다.
         if (Vector3.Dot(targetPoint - playerController.transform.position, playerController.transform.forward) <= 0f)
         {
-            if (playerController.CharacterAimActive) ApplyPistolCameraAim(aimWeight);
+            if (playerController.CharacterAimActive || EquipmentAimWeight > 0f) ApplyPistolCameraAim(poseWeight);
             return;
         }
 
@@ -324,16 +431,16 @@ public class ThirdPersonAimController : MonoBehaviour
         // 발밑처럼 기존 조준 범위를 넘는 목표는 원래 IK 자세를 유지한다. 정렬을 위해 허리를 과하게 꺾지 않는다.
         if (requiredPitch < -maxUpAngle || requiredPitch > maxDownAngle)
         {
-            if (playerController.CharacterAimActive) ApplyPistolCameraAim(aimWeight);
+            if (playerController.CharacterAimActive || EquipmentAimWeight > 0f) ApplyPistolCameraAim(poseWeight);
             return;
         }
         // 제한 각도의 마지막 10도에서는 잔여 보정을 서서히 줄여 경계에서 자세가 튀지 않게 한다.
         float pitchMargin = Mathf.Min(requiredPitch + maxUpAngle, maxDownAngle - requiredPitch);
         float pointWeight = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(pitchMargin / 10f));
         // 권총은 경계에 닿기 전부터 카메라 방향 보정으로 넘겨 회전이 한 프레임에 바뀌지 않게 한다.
-        if (playerController.CharacterAimActive && pointWeight < 1f)
-            ApplyPistolCameraAim(aimWeight * (1f - pointWeight));
-        float correctionWeight = aimWeight * pointWeight;
+        if ((playerController.CharacterAimActive || EquipmentAimWeight > 0f) && pointWeight < 1f)
+            ApplyPistolCameraAim(poseWeight * (1f - pointWeight));
+        float correctionWeight = poseWeight * pointWeight;
 
         ApplyAimCorrection(spine, 0, aimDirection, targetPoint, correctionWeight * spineShare / totalWeight);
         ApplyAimCorrection(chest, 1, aimDirection, targetPoint, correctionWeight * chestShare / totalWeight);
@@ -343,6 +450,64 @@ public class ThirdPersonAimController : MonoBehaviour
         if (upperChest != null) ApplyAimCorrection(upperChest, 2, aimDirection, targetPoint, correctionWeight);
         else if (chest != null) ApplyAimCorrection(chest, 1, aimDirection, targetPoint, correctionWeight);
         else ApplyAimCorrection(spine, 0, aimDirection, targetPoint, correctionWeight);
+    }
+
+    private Vector3 GetTargetGazeDirection(Vector3 targetPoint)
+    {
+        // 기존 충돌점 기반 조준에서는 얼굴과 총구 사이의 시차를 따로 처리한다.
+        Vector3 viewForward = cameraController.Forward;
+        Vector3 faceToTarget = Vector3.ProjectOnPlane(targetPoint - head.position, Vector3.up);
+        float forwardDistance = Vector3.Dot(faceToTarget, viewForward);
+        float targetWeight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.35f, 1.5f, forwardDistance));
+        return Vector3.Slerp(viewForward, faceToTarget.normalized, targetWeight);
+    }
+
+    /// <summary>상체 조준 뒤 권총 자세의 목과 머리에 남은 수평 시선 오차를 나누어 보정한다.</summary>
+    private void ApplyPistolGaze(Vector3 desiredDirection, float yawLimit)
+    {
+        if (!hasCheckedPistolFaceAxis) CachePistolFaceAxis();
+        if (pistolFaceAxis == Vector3.zero) return;
+
+        float targetYaw = 0f;
+        if (playerController.IsAiming || EquipmentAimWeight > 0f)
+        {
+            Vector3 facing = Vector3.ProjectOnPlane(head.TransformDirection(pistolFaceAxis), Vector3.up);
+            targetYaw = Mathf.Clamp(Vector3.SignedAngle(facing, desiredDirection, Vector3.up), -yawLimit, yawLimit) * EffectiveAimWeight;
+        }
+
+        pistolGazeYaw = Mathf.SmoothDamp(pistolGazeYaw, targetYaw, ref pistolGazeVelocity, PistolGazeBlendSeconds, 120f);
+        if (Mathf.Abs(pistolGazeYaw) < .01f) return;
+
+        float neckYaw = neck != null ? pistolGazeYaw * .35f : 0f;
+        ApplyPistolGazeRotation(neck, PistolNeckOffset, neckYaw);
+        ApplyPistolGazeRotation(head, PistolHeadOffset, pistolGazeYaw - neckYaw);
+    }
+
+    private void CachePistolFaceAxis()
+    {
+        hasCheckedPistolFaceAxis = true;
+        // US-Soldier의 머리 본 로컬 Z는 얼굴 정면이 아니다. 메시 바인드 포즈에서 모델 정면을 환산한다.
+        foreach (SkinnedMeshRenderer renderer in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if (renderer.sharedMesh == null) continue;
+            int headIndex = System.Array.IndexOf(renderer.bones, head);
+            if (headIndex < 0) continue;
+
+            Matrix4x4[] bindPoses = renderer.sharedMesh.bindposes;
+            if (headIndex >= bindPoses.Length) continue;
+            Vector3 modelForward = renderer.transform.worldToLocalMatrix.MultiplyVector(playerController.transform.forward);
+            pistolFaceAxis = bindPoses[headIndex].MultiplyVector(modelForward).normalized;
+            if (pistolFaceAxis != Vector3.zero) return;
+        }
+    }
+
+    private void ApplyPistolGazeRotation(Transform bone, int index, float yaw)
+    {
+        if (bone == null) return;
+        animatedRotations[index] = bone.localRotation;
+        bone.rotation = Quaternion.AngleAxis(yaw, Vector3.up) * bone.rotation;
+        appliedRotations[index] = bone.localRotation;
+        hasPitchOffset[index] = true;
     }
 
     /// <summary>상체 뼈에만 보정을 더하고 다음 프레임에 제거할 회전을 기록한다. 무기와 손 소켓은 그대로 둔다.</summary>
@@ -363,7 +528,12 @@ public class ThirdPersonAimController : MonoBehaviour
         // 단순 FromToRotation(총열, 목표-총구)와 달리 총구 위치가 함께 움직이는 근거리 시차를 포함한다.
         Vector3 pointOnBarrel = muzzleOffset + barrelForward * barrelDistance;
         if (pointOnBarrel.sqrMagnitude < 0.0001f || targetOffset.sqrMagnitude < 0.0001f) return;
-        Quaternion correction = Quaternion.FromToRotation(pointOnBarrel, targetOffset);
+        ApplyAimRotation(bone, index, Quaternion.FromToRotation(pointOnBarrel, targetOffset), weight);
+    }
+
+    private void ApplyAimRotation(Transform bone, int index, Quaternion correction, float weight)
+    {
+        if (bone == null || weight <= 0f) return;
         if (!hasPitchOffset[index]) animatedRotations[index] = bone.localRotation;
         bone.rotation = Quaternion.Slerp(Quaternion.identity, correction, weight) * bone.rotation;
         appliedRotations[index] = bone.localRotation;
@@ -373,7 +543,7 @@ public class ThirdPersonAimController : MonoBehaviour
     /// <summary>근거리 목표가 관절 범위를 넘으면 권총의 기존 카메라 방향 보정을 그대로 사용한다.</summary>
     private void ApplyPistolCameraAim(float weight)
     {
-        if (weight <= 0f || !playerController.CanApplyPistolAim || pistolDirection == null) return;
+        if (weight <= 0f || !CanApplyPistolPose || pistolDirection == null) return;
         Transform targetBone = upperChest;
         int index = 2;
         if (targetBone == null) { targetBone = chest; index = 1; }
@@ -382,11 +552,7 @@ public class ThirdPersonAimController : MonoBehaviour
         float pitch = Mathf.Clamp(cameraController.Pitch, -maxUpAngle, maxDownAngle);
         Quaternion viewRotation = Quaternion.LookRotation(cameraController.Forward, Vector3.up);
         Vector3 targetForward = viewRotation * Quaternion.Euler(pitch, 0f, 0f) * Vector3.forward;
-        Quaternion correction = Quaternion.FromToRotation(pistolDirection.forward, targetForward);
-        if (!hasPitchOffset[index]) animatedRotations[index] = targetBone.localRotation;
-        targetBone.rotation = Quaternion.Slerp(Quaternion.identity, correction, weight) * targetBone.rotation;
-        appliedRotations[index] = targetBone.localRotation;
-        hasPitchOffset[index] = true;
+        ApplyAimRotation(targetBone, index, Quaternion.FromToRotation(pistolDirection.forward, targetForward), weight);
     }
 
     /// <summary>
@@ -427,6 +593,8 @@ public class ThirdPersonAimController : MonoBehaviour
         RestorePitchOffset(spine, 0);
         RestorePitchOffset(chest, 1);
         RestorePitchOffset(upperChest, 2);
+        RestorePitchOffset(neck, PistolNeckOffset);
+        RestorePitchOffset(head, PistolHeadOffset);
     }
 
     /// <summary>
@@ -449,6 +617,9 @@ public class ThirdPersonAimController : MonoBehaviour
         currentPitch = 0f;
         aimWeight = 0f;
         appliedFrame = -1;
+        isCameraAimPose = false;
+        pistolGazeYaw = 0f;
+        pistolGazeVelocity = 0f;
     }
 
     /// <summary>
@@ -456,6 +627,11 @@ public class ThirdPersonAimController : MonoBehaviour
     /// </summary>
     private void OnDisable()
     {
+        if (frontalAimPose != null)
+        {
+            frontalAimPose.RestoreTorso();
+            frontalAimPose.ResetBlend();
+        }
         ResetMmaLookAt();
         mmaLookFrame = -1;
         ResetPitchState();

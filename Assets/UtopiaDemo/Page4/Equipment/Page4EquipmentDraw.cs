@@ -18,12 +18,12 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
 
     private const float FramesPerSecond = 30f;
     private const float IntroBlend = 0.105f;
-    private const float OutroBlend = 0.14f;
+    private const float GunOutroBlend = 0.23f;
     private const float ReachBefore = 0.11f;
     private const float ReachAfter = 0.07f;
     private const float PistolWristReachBefore = 0.205f;
-    private const float PistolLocomotionLead = 0.055f;
-    private const float PistolLocomotionBlend = 0.11f;
+    private const float GunLocomotionLead = 0.065f;
+    private const float GunLocomotionBlend = 0.12f;
     private const float DaggerOutroBlend = 0.255f;
     private const float DaggerLocomotionLead = 0.105f;
     private const float DaggerLocomotionBlend = 0.10f;
@@ -150,8 +150,7 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
 
         float elapsed = normalizedTime * activeSlot.duration;
         float contact = (activeSlot.contactFrame - 1) / FramesPerSecond;
-        float outroBlend = OutroBlend;
-        if (activeSlot.kind == PlayerEquipmentKind.Dagger) outroBlend = DaggerOutroBlend;
+        float outroBlend = activeSlot.kind == PlayerEquipmentKind.Dagger ? DaggerOutroBlend : GunOutroBlend;
         float enter = Mathf.InverseLerp(0f, IntroBlend, elapsed);
         float leave = Mathf.InverseLerp(activeSlot.duration, activeSlot.duration - outroBlend, elapsed);
         playerAnimator.SetEquipmentDrawWeight(Mathf.SmoothStep(0f, 1f, Mathf.Min(enter, leave)));
@@ -178,27 +177,22 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
             equipment.RefreshDisplays();
         }
 
-        float restoreAt = activeSlot.duration - outroBlend;
-        float locomotionBlend = 0f;
-        if (activeSlot.kind == PlayerEquipmentKind.Pistol)
-        {
-            // 권총 준비 자세를 상체보다 먼저 섞어 이전 장비의 팔 자세가 드러나지 않게 한다.
-            restoreAt -= PistolLocomotionLead;
-            locomotionBlend = PistolLocomotionBlend;
-        }
-        else if (activeSlot.kind == PlayerEquipmentKind.Dagger)
+        float restoreAt = activeSlot.duration - outroBlend - GunLocomotionLead;
+        float locomotionBlend = GunLocomotionBlend;
+        if (activeSlot.kind == PlayerEquipmentKind.Dagger)
         {
             // 칼을 드는 동안 현재 보행 위상의 단검 준비 자세를 먼저 연결해 빈 왼손도 같은 흐름으로 복귀시킨다.
-            restoreAt -= DaggerLocomotionLead;
+            restoreAt = activeSlot.duration - outroBlend - DaggerLocomotionLead;
             locomotionBlend = DaggerLocomotionBlend;
         }
 
-        if (!hasRestoredLocomotion && elapsed >= restoreAt)
+        // 장착 후반의 입력 변경도 반영한다. 같은 목적지에는 Animator가 새 전환을 시작하지 않는다.
+        if (elapsed >= restoreAt)
         {
             hasRestoredLocomotion = true;
             playerAnimator.BlendEquipmentDrawLocomotion(locomotionBlend);
         }
-        if (normalizedTime >= 1f) CancelDraw(!hasRestoredLocomotion);
+        if (normalizedTime >= 1f) FinishDraw(!hasRestoredLocomotion, true);
     }
 
     /// <summary>Animator가 결정한 팔꿈치 굽힘을 따라가면서 오른손만 실제 그립에 도달시킨다.</summary>
@@ -261,11 +255,18 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
 
     internal void CancelDraw(bool restoreLocomotion)
     {
+        FinishDraw(restoreLocomotion, false);
+    }
+
+    private void FinishDraw(bool restoreLocomotion, bool completed)
+    {
         if (!IsDrawing) return;
 
         activeSlot = null;
         hasTransferred = false;
-        playerAnimator.EndEquipmentDraw(restoreLocomotion);
+        // Animator가 다음 Update를 먼저 실행해도 장착 잠금이 풀린 현재 조준 입력을 사용한다.
+        if (completed && player != null) player.RefreshWeaponAimInput();
+        playerAnimator.EndEquipmentDraw(restoreLocomotion, completed);
         if (equipment != null) equipment.RefreshDisplays();
     }
 

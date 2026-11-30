@@ -78,6 +78,7 @@ public class PlayerController : MonoBehaviour
 
     [Header("Animation")]
     [SerializeField] private float animationChangedSecond = 1f;
+    private Page4RifleAimPresentation rifleAimPresentation;
 
     [Header("Demo Actions")]
     [SerializeField] private PlayerMeleeCombat melee;
@@ -111,6 +112,12 @@ public class PlayerController : MonoBehaviour
     private bool CanSelectCombatWeapon => CanControlPlayer && allowWeapons && !DialogueConsumesActionInput;
     private bool IsDrawingEquipment => equipment != null && equipment.IsDrawingEquipment;
     public bool CanUseWeapons => CanSelectCombatWeapon && !IsDrawingEquipment;
+    // 장착 중 우클릭은 도착 자세 선택에만 사용한다. 공격 허용은 기존 잠금이 관리한다.
+    private bool HasEquipmentStanceInput => IsDrawingEquipment && cameraController != null &&
+        cameraController.IsThirdPerson && Mouse.current != null && Mouse.current.rightButton.isPressed;
+    internal bool WantsEquipmentAimPose => HasEquipmentStanceInput && CanSelectCombatWeapon && weapon != null;
+    internal bool WantsEquipmentKnifePose => HasEquipmentStanceInput && enableKnifeCombat && !IsMmaCombatActive &&
+        equipment.CurrentKind == PlayerEquipmentKind.Dagger && allowMelee && CanControlPlayer && !DialogueConsumesActionInput;
     public bool CanChangeEquipment => CanControlPlayer && allowEquipmentChanges && mmaCombatOwner == null &&
         (playerAnimator == null || !playerAnimator.IsHitReacting);
     [Header("MMA 행동 권한 (다른 장비에는 적용하지 않음)")]
@@ -180,7 +187,7 @@ public class PlayerController : MonoBehaviour
     private bool canMove = true;
     private bool isAiming;
     private Vector2 animationInput;
-    private bool isPistolAimDirectionReversing;
+    private bool isAimDirectionReversing;
     [SerializeField, Min(0f)] private float fireFacingHold = 0.3f;
     [SerializeField, Min(1f)] private float firearmTurnSpeed = 540f;
     private float fireFacingUntil;
@@ -273,6 +280,7 @@ public class PlayerController : MonoBehaviour
         playerStatus = GetComponent<PlayerStatus>();
         playerMovement = GetComponent<PlayerMovement>();
         playerAnimator = GetComponent<PlayerAnimatorController>();
+        rifleAimPresentation = GetComponent<Page4RifleAimPresentation>();
         if (playerInteraction == null) playerInteraction = GetComponent<PlayerInteraction>();
         if (playerInventory == null) playerInventory = GetComponent<PlayerInventory>();
     }
@@ -563,9 +571,14 @@ public class PlayerController : MonoBehaviour
     {
         mmaCombatStance = equipment != null && equipment.CurrentKind == PlayerEquipmentKind.Gloves &&
             CanUseMma && CanUseMelee && Mouse.current != null && Mouse.current.rightButton.isPressed;
+        RefreshWeaponAimInput();
+        if (Mouse.current != null) cameraController.Look(Mouse.current.delta.ReadValue());
+    }
+
+    internal void RefreshWeaponAimInput()
+    {
         isAiming = (equipment == null || !equipment.IsMelee) && weapon != null && CanUseWeapons &&
             Mouse.current != null && Mouse.current.rightButton.isPressed;
-        if (Mouse.current != null) cameraController.Look(Mouse.current.delta.ReadValue());
     }
 
     /// <summary>
@@ -576,9 +589,10 @@ public class PlayerController : MonoBehaviour
         playerMovement.TargetSpeed = playerStatus.WalkSpeed;
         if (CharacterAimActive || IsMmaCombatStance || IsKnifeCombatStance)
         {
-            // Page4 권총 우클릭은 기존 이동 감속으로 걷기 속도에 도달한다. 조준 중에는 Shift를 검사하지 않는다.
-            bool usePistolDeceleration = IsAiming && playerAnimator != null && playerAnimator.UsesStandingPistolLowReady();
-            if (!usePistolDeceleration) playerMovement.LimitHorizontalSpeed(playerStatus.WalkSpeed);
+            // Page4 기립 조준 진입에는 기존 이동 감속을 사용해 보폭과 실제 속도를 함께 낮춘다.
+            bool useAimDeceleration = (IsAiming && playerAnimator != null && playerAnimator.UsesStandingPistolLowReady()) ||
+                (rifleAimPresentation != null && rifleAimPresentation.UsesStandingAim);
+            if (!useAimDeceleration) playerMovement.LimitHorizontalSpeed(playerStatus.WalkSpeed);
             return;
         }
         bool wantsToSprint = Keyboard.current != null && Keyboard.current.leftShiftKey.isPressed;
@@ -594,9 +608,11 @@ public class PlayerController : MonoBehaviour
     {
         Vector3 moveDirection = cameraController.GetMoveDirection(input);
         playerMovement.MoveTo(moveDirection);
-        bool usePistolAimDirectionBlend = IsAiming && cameraController.IsThirdPerson &&
+        bool usePistolAimDirectionBlend = (IsAiming || WantsEquipmentAimPose) && cameraController.IsThirdPerson &&
             playerAnimator != null && playerAnimator.UsesStandingPistolLowReady();
-        if (!usePistolAimDirectionBlend) isPistolAimDirectionReversing = false;
+        bool useRifleAimDirectionBlend = rifleAimPresentation != null && (rifleAimPresentation.UsesStandingAim ||
+            (WantsEquipmentAimPose && rifleAimPresentation.AppliesToCurrentRifle));
+        if (!usePistolAimDirectionBlend && !useRifleAimDirectionBlend) isAimDirectionReversing = false;
         if (combatActions != null && combatActions.HasMmaAttackFacing && CanUseMma)
         {
             // 한 공격의 정렬 방향은 모션이 끝날 때까지 유지한다. 카메라 자체는 계속 자유롭게 움직인다.
@@ -623,15 +639,22 @@ public class PlayerController : MonoBehaviour
             Vector3 localMove = Quaternion.Inverse(transform.rotation) * playerMovement.HorizontalVelocity;
             localMove = Vector3.ClampMagnitude(localMove / Mathf.Max(0.01f, playerStatus.WalkSpeed), 1f);
             // 물리 이동은 단위 원으로 정규화한다. Tree의 대각선 (±1,±1)에만 좌표를 맞춘다.
-            if (IsKnifeCombatStance || CharacterAimActive)
+            bool knifeTactical = IsKnifeCombatStance || WantsEquipmentKnifePose;
+            if (knifeTactical || CharacterAimActive || WantsEquipmentAimPose)
             {
                 float amount = localMove.magnitude;
                 float largest = Mathf.Max(Mathf.Abs(localMove.x), Mathf.Abs(localMove.z));
                 if (largest > .0001f) localMove = localMove / largest * amount;
             }
+            Vector2 direction = new Vector2(localMove.x, localMove.z);
             float animationRate = animationChangedSecond;
-            if (usePistolAimDirectionBlend)
-                animationRate = GetPistolAimDirectionRate(new Vector2(localMove.x, localMove.z));
+            if (usePistolAimDirectionBlend || useRifleAimDirectionBlend)
+                animationRate = GetStandingAimDirectionRate(direction, useRifleAimDirectionBlend);
+            else if (knifeTactical && playerAnimator.UsesKnifeTacticalDirectionBlend)
+            {
+                playerAnimator.SetKnifeTacticalDirection(direction);
+                animationRate = Mathf.Max(animationRate, 14f);
+            }
             float maxDelta = animationRate * Time.deltaTime;
             animationInput.x = Mathf.MoveTowards(animationInput.x, localMove.x, maxDelta);
             animationInput.y = Mathf.MoveTowards(animationInput.y, localMove.z, maxDelta);
@@ -640,19 +663,21 @@ public class PlayerController : MonoBehaviour
         }
     }
 
-    private float GetPistolAimDirectionRate(Vector2 target)
+    private float GetStandingAimDirectionRate(Vector2 target, bool isRifle)
     {
-        if (target.sqrMagnitude < .20f || (target - animationInput).sqrMagnitude <= .01f)
+        float regularRate = isRifle ? Mathf.Max(animationChangedSecond, 10f) : animationChangedSecond;
+        if (target.sqrMagnitude < .20f)
         {
-            isPistolAimDirectionReversing = false;
-            return animationChangedSecond;
+            isAimDirectionReversing = false;
+            return Mathf.Max(animationChangedSecond, 20f);
         }
 
-        // 실제 이동이 급반전하면 중심을 지나 새 방향에 가까워질 때까지 같은 속도로 보간한다.
+        // 반전 시에는 같은 보행 주기 안에서 새 방향의 가중치를 즉시 올리기 시작한다.
+        if ((target - animationInput).sqrMagnitude <= .0004f) isAimDirectionReversing = false;
         if (animationInput.sqrMagnitude >= .20f && Vector2.Dot(animationInput.normalized, target.normalized) <= -.7071f)
-            isPistolAimDirectionReversing = true;
+            isAimDirectionReversing = true;
 
-        return isPistolAimDirectionReversing ? Mathf.Max(animationChangedSecond, 10f) : animationChangedSecond;
+        return isAimDirectionReversing ? Mathf.Max(animationChangedSecond, 14f) : regularRate;
     }
 
     /// <summary>
@@ -695,7 +720,7 @@ public class PlayerController : MonoBehaviour
 
     private bool UsesLocalMovementAnimation()
     {
-        return playerAnimator.UsesMmaCombatLocomotion || IsKnifeCombatStance ||
+        return playerAnimator.UsesMmaCombatLocomotion || IsKnifeCombatStance || WantsEquipmentKnifePose || WantsEquipmentAimPose ||
             (CharacterAimActive && equipment != null && !equipment.IsMelee);
     }
 
