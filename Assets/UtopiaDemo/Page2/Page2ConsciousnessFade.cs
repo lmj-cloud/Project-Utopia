@@ -4,14 +4,25 @@ using UnityEngine.Rendering;
 /// <summary>쓰러짐 중 두 번의 눈꺼풀 깜빡임과 단계적 초점 소실을 표시한다.</summary>
 public sealed class Page2ConsciousnessFade : MonoBehaviour
 {
+    // 눈을 감을 때 위 눈꺼풀이 더 멀리 내려온다. 양쪽 메시가 같은 위치에서 만난다.
+    internal const float ClosedSeam = .42f;
     [SerializeField] private RectTransform upperLid;
     [SerializeField] private RectTransform lowerLid;
     [SerializeField] private Volume blur;
     [SerializeField, Min(1f)] private float blinkDurationMultiplier = 2.8f;
     public float EndTime => 5f * blinkDurationMultiplier;
     private UnityEngine.Rendering.Universal.DepthOfField focus;
+    private Page2EyelidShape upperShape;
+    private Page2EyelidShape lowerShape;
     public float Closure { get; private set; }
     public int BlurStage { get; private set; }
+
+    private void Awake()
+    {
+        if (upperLid != null) upperShape = upperLid.GetComponent<Page2EyelidShape>();
+        if (lowerLid != null) lowerShape = lowerLid.GetComponent<Page2EyelidShape>();
+        SetClosure(0f);
+    }
 
     public void Apply(float seconds)
     {
@@ -45,16 +56,18 @@ public sealed class Page2ConsciousnessFade : MonoBehaviour
     private void SetClosure(float value)
     {
         Closure = Mathf.Clamp01(value);
-        if (upperLid != null)
+        if (upperShape != null) upperShape.SetClosure(true, Closure);
+        else if (upperLid != null)
         {
-            upperLid.anchorMin = new Vector2(0f, 1f - Closure * .5f);
+            upperLid.anchorMin = new Vector2(0f, 1f - Closure * (1f - ClosedSeam));
             upperLid.anchorMax = Vector2.one;
             upperLid.offsetMin = upperLid.offsetMax = Vector2.zero;
         }
-        if (lowerLid != null)
+        if (lowerShape != null) lowerShape.SetClosure(false, Closure);
+        else if (lowerLid != null)
         {
             lowerLid.anchorMin = Vector2.zero;
-            lowerLid.anchorMax = new Vector2(1f, Closure * .5f);
+            lowerLid.anchorMax = new Vector2(1f, Closure * ClosedSeam);
             lowerLid.offsetMin = lowerLid.offsetMax = Vector2.zero;
         }
     }

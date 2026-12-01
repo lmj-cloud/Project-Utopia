@@ -115,6 +115,13 @@ public class Page3S07Adapter : MonoBehaviour
             foreach (Renderer item in renderers) if (item != null) item.forceRenderingOff = true;
     }
 
+    public void TimelineSofaReactionVisible()
+    {
+        // 1인칭 반동 뒤 소파 반응 컷이 시작될 때만 실제 플레이어의 외형을 다시 보인다.
+        if (!Application.isPlaying || !useSofaPresentation || !owned || !realityCovered) return;
+        RestoreRenderers();
+    }
+
     public void TimelineSofaFinished()
     {
         if (!Application.isPlaying || !useSofaPresentation || !owned || !warCovered || !realityCovered) return;

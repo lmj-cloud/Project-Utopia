@@ -1,7 +1,7 @@
 using UnityEngine;
 using Unity.Cinemachine;
 
-/// <summary>Page2 충격 이후의 1인칭 시야와 이명만 소유한다. 전투 피해와 쓰러짐은 기존 시스템을 따른다.</summary>
+/// <summary>Page2의 출발 신호 이후 1인칭 피격, 슬로우와 넉다운 시야를 담당한다.</summary>
 [DefaultExecutionOrder(200)]
 public sealed class Page2TraumaPerspective : MonoBehaviour
 {
@@ -9,16 +9,13 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
     [SerializeField] private PlayerStatus health;
     [SerializeField] private Transform head;
     [SerializeField] private Transform playerRoot;
+    [SerializeField] private Animator opponentAnimator;
     [SerializeField] private CinemachineBrain brain;
     [SerializeField] private CinemachineCamera firstPersonCamera;
     [SerializeField] private Renderer[] occludingRenderers = new Renderer[0];
-    [SerializeField] private AudioSource tinnitus;
+    [SerializeField, HideInInspector] private AudioSource tinnitus;
     [SerializeField] private PlayerMeleeCombat melee;
     [SerializeField] private Page2ConsciousnessFade consciousness;
-    [SerializeField, Range(0f, 1f)] private float impactGain = .18f;
-    [SerializeField, Range(0f, 1f)] private float quietGain = .035f;
-    [SerializeField, Range(0f, 1f)] private float collapsePeakGain = .22f;
-    [SerializeField, Min(.1f)] private float initialDecaySeconds = 2.5f;
     [Header("피격과 쓰러짐의 속도")]
     [SerializeField] private AudioSource[] slowedAudio = new AudioSource[0];
     [SerializeField, Range(.05f, 1f)] private float hitTimeScale = .25f;
@@ -26,6 +23,8 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
     [SerializeField, Range(.1f, 1f)] private float hitAudioPitch = .5f;
     [SerializeField, Range(.05f, 1f)] private float fallTimeScale = .45f;
     [SerializeField, Min(.1f)] private float ceilingTurnSeconds = 1.8f;
+    [SerializeField, Min(0f)] private float fallBackDistance = .85f;
+    [SerializeField, Min(.05f)] private float fallenEyeHeight = .2f;
     private float originalTimeScale, originalFixedStep, hitBeganAt;
     private float[] originalPitches;
     private bool hitSlowing;
@@ -34,21 +33,24 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
     private bool active;
     private bool falling;
     private int cameraOverride = -1;
-    private float beganAt, fallBeganAt, fallSeconds, initialHealth;
+    private float fallBeganAt, fallTurnDuration, faceFocusBeganAt;
+    private Transform opponentHead;
     private Quaternion initialHeadRotation, initialViewRotation;
     private Vector3 savedPosition;
     private Quaternion savedRotation;
     private bool savedCameraEnabled;
     private Quaternion fallViewRotation;
+    private Vector3 fallStartPosition, fallForward;
+    private float fallEndHeight;
     public int AcceptedHitCount { get; private set; }
     public bool IsActive => active;
     public bool IsFalling => falling;
-    public float CurrentGain => tinnitus != null ? tinnitus.volume : 0f;
+    public float CurrentGain => tinnitus != null && tinnitus.isPlaying ? tinnitus.volume : 0f;
 
     public void BeginImpact()
     {
         if (active || head == null || playerRoot == null || brain == null || firstPersonCamera == null ||
-            health == null || tinnitus == null || tinnitus.clip == null || playerCamera == null) return;
+            health == null || playerCamera == null) return;
         // 복싱 피격은 IsStoryFirstPerson 상태에서 거부된다. 게임플레이 시점 모드를 바꾸지 않고
         // 기준점 잠금과 Cinemachine 출력만 소유하여 실제 복싱 전투의 피격 계약을 보존한다.
         playerCamera.AcquireTargetControl(this);
@@ -64,8 +66,9 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
         }
         initialHeadRotation = head.rotation;
         initialViewRotation = Quaternion.LookRotation(playerRoot.forward, Vector3.up);
-        initialHealth = Mathf.Max(.001f, health.HealthNormalized);
-        beganAt = Time.unscaledTime;
+        opponentHead = null;
+        if (opponentAnimator != null && opponentAnimator.isHuman)
+            opponentHead = opponentAnimator.GetBoneTransform(HumanBodyBones.Head);
         active = true;
         falling = false;
         originalTimeScale = Time.timeScale;
@@ -80,12 +83,8 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
         var state = health.CaptureStatus();
         state.health = health.MaxHealth;
         health.RestoreStatus(state);
-        initialHealth = 1f;
         if (melee != null) melee.AttackReceived += ReceivedHit;
         firstPersonCamera.enabled = true;
-        tinnitus.loop = true;
-        tinnitus.volume = impactGain;
-        tinnitus.Play();
         ApplyView();
     }
 
@@ -94,9 +93,14 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
         if (!active || falling) return;
         falling = true;
         fallBeganAt = Time.unscaledTime;
-        fallSeconds = Mathf.Max(consciousness != null ? consciousness.EndTime : 14f, seconds);
+        fallTurnDuration = Mathf.Max(.1f, Mathf.Min(ceilingTurnSeconds, seconds));
+        fallStartPosition = firstPersonCamera.transform.position;
         fallViewRotation = firstPersonCamera.transform.rotation;
-        tinnitus.volume = collapsePeakGain;
+        // 직전 출력의 수평 방향을 저장해야 상대가 움직이거나 전신 모션이 돌아도 뒤로 넘어진다.
+        fallForward = Vector3.ProjectOnPlane(fallViewRotation * Vector3.forward, Vector3.up);
+        if (fallForward.sqrMagnitude < .0001f) fallForward = playerRoot.forward;
+        fallForward.Normalize();
+        fallEndHeight = Mathf.Min(fallStartPosition.y, playerRoot.position.y + fallenEyeHeight);
     }
 
     private void ReceivedHit(CombatHitResult result)
@@ -104,6 +108,7 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
         if (!active || falling || health.IsDead ||
             (result != CombatHitResult.UnblockedHit && result != CombatHitResult.Blocked)) return;
         AcceptedHitCount++;
+        if (AcceptedHitCount == 2) faceFocusBeganAt = Time.unscaledTime;
         // 체력 0 이벤트가 동기 호출되기 전에 네 번째 충격도 기록한다.
         hitBeganAt = Time.unscaledTime;
         hitSlowing = true;
@@ -118,40 +123,41 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
     private void LateUpdate()
     {
         if (!active) return;
-        if (head == null || brain == null || firstPersonCamera == null || tinnitus == null)
+        if (head == null || playerRoot == null || brain == null || firstPersonCamera == null)
         {
             Restore();
             return;
         }
         ApplySlowMotion();
-        if (falling)
-        {
-            float t = Mathf.Clamp01((Time.unscaledTime - fallBeganAt) / fallSeconds);
-            tinnitus.volume = Mathf.Lerp(collapsePeakGain, 0f, Mathf.SmoothStep(0f, 1f, t));
-            if (t >= 1f) tinnitus.Stop();
-            if (consciousness != null) consciousness.Apply(Time.unscaledTime - fallBeganAt);
-        }
-        else
-        {
-            float t = Mathf.Clamp01((Time.unscaledTime - beganAt) / 18f);
-            float damage = 1f - Mathf.Clamp01(health.HealthNormalized / initialHealth);
-            float pressure = Mathf.Lerp(impactGain, collapsePeakGain, Mathf.Max(t, damage));
-            tinnitus.volume = Mathf.Max(tinnitus.volume, pressure);
-        }
+        if (falling && consciousness != null) consciousness.Apply(Time.unscaledTime - fallBeganAt);
         ApplyView();
     }
 
     private void ApplyView()
     {
-        // Animator/피격/패배 Timeline 평가 뒤 실제 머리 위치와 회전을 따라간다. 별도 흔들림은 넣지 않는다.
+        // 초반에는 실제 피격 자세를 따르고, 두 번째 피격부터 시선을 상대 얼굴로 모은다.
         Quaternion motion = head.rotation * Quaternion.Inverse(initialHeadRotation);
         Quaternion view = motion * initialViewRotation;
+        Vector3 eye = head.position + view * new Vector3(0f, .035f, .12f);
         if (falling)
         {
-            float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Time.unscaledTime - fallBeganAt) / ceilingTurnSeconds));
-            view = Quaternion.Slerp(fallViewRotation, Quaternion.LookRotation(Vector3.up, playerRoot.forward), t);
+            float t = Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - fallBeganAt) / fallTurnDuration);
+            float angle = t * Mathf.PI * .5f;
+            eye = fallStartPosition - fallForward * (fallBackDistance * Mathf.Sin(angle));
+            eye.y = Mathf.Lerp(fallEndHeight, fallStartPosition.y, Mathf.Cos(angle));
+            // 누웠을 때 화면 위쪽은 정면의 반대 방향이다. 이 축을 유지하면 옆으로 뒤집히지 않는다.
+            view = Quaternion.Slerp(fallViewRotation, Quaternion.LookRotation(Vector3.up, -fallForward), t);
         }
-        firstPersonCamera.transform.SetPositionAndRotation(head.position + view * new Vector3(0f, .035f, .12f), view);
+        else if (AcceptedHitCount >= 2 && opponentHead != null)
+        {
+            Vector3 toFace = opponentHead.position + Vector3.up * .07f - eye;
+            if (toFace.sqrMagnitude > .0001f)
+            {
+                float focus = Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - faceFocusBeganAt) / .3f);
+                view = Quaternion.Slerp(view, Quaternion.LookRotation(toFace, Vector3.up), focus);
+            }
+        }
+        firstPersonCamera.transform.SetPositionAndRotation(eye, view);
         cameraOverride = brain.SetCameraOverride(cameraOverride, 10000, firstPersonCamera, firstPersonCamera, 1f, Time.unscaledDeltaTime);
     }
 
@@ -169,7 +175,6 @@ public sealed class Page2TraumaPerspective : MonoBehaviour
         if (consciousness != null) consciousness.Restore();
         if (brain != null && cameraOverride >= 0) brain.ReleaseCameraOverride(cameraOverride);
         cameraOverride = -1;
-        if (tinnitus != null) { tinnitus.Stop(); tinnitus.volume = 0f; }
         for (int i = 0; i < occludingRenderers.Length; i++)
             if (occludingRenderers[i] != null) occludingRenderers[i].forceRenderingOff = renderingWasOff[i];
         if (firstPersonCamera != null)
