@@ -36936,15 +36936,15 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 2347044252045577202, guid: de1b6ed8edfc35841843a4e964d6656f, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 29.199398
+      value: 29.199
       objectReference: {fileID: 0}
     - target: {fileID: 2347044252045577202, guid: de1b6ed8edfc35841843a4e964d6656f, type: 3}
       propertyPath: m_LocalPosition.y
-      value: -1.1284008
+      value: -1.067
       objectReference: {fileID: 0}
     - target: {fileID: 2347044252045577202, guid: de1b6ed8edfc35841843a4e964d6656f, type: 3}
       propertyPath: m_LocalPosition.z
-      value: -8.231489
+      value: -8.231
       objectReference: {fileID: 0}
     - target: {fileID: 2347044252045577202, guid: de1b6ed8edfc35841843a4e964d6656f, type: 3}
       propertyPath: m_LocalRotation.w
@@ -82924,6 +82924,8 @@ MonoBehaviour:
   playerController: {fileID: 1315079838}
   cameraController: {fileID: 1315079849}
   weapon: {fileID: 737223715}
+  visualAimCamera: {fileID: 0}
+  frontalAimPose: {fileID: 0}
   ikLayerIndex: 0
   maxUpAngle: 60
   maxDownAngle: 45
@@ -95338,6 +95340,7 @@ GameObject:
   - component: {fileID: 850016957}
   - component: {fileID: 850016956}
   - component: {fileID: 850016955}
+  - component: {fileID: 850016958}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -95419,6 +95422,50 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &850016958
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 850016954}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a79441f348de89743a2939f4d699eac1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalCameraData
+  m_RenderShadows: 1
+  m_RequiresDepthTextureOption: 2
+  m_RequiresOpaqueTextureOption: 2
+  m_CameraType: 0
+  m_Cameras: []
+  m_RendererIndex: -1
+  m_VolumeLayerMask:
+    serializedVersion: 2
+    m_Bits: 1
+  m_VolumeTrigger: {fileID: 0}
+  m_VolumeFrameworkUpdateModeOption: 2
+  m_RenderPostProcessing: 0
+  m_Antialiasing: 0
+  m_AntialiasingQuality: 2
+  m_StopNaN: 0
+  m_Dithering: 0
+  m_ClearDepth: 1
+  m_AllowXRRendering: 1
+  m_AllowHDROutput: 1
+  m_UseScreenCoordOverride: 0
+  m_ScreenSizeOverride: {x: 0, y: 0, z: 0, w: 0}
+  m_ScreenCoordScaleBias: {x: 0, y: 0, z: 0, w: 0}
+  m_RequiresDepthTexture: 0
+  m_RequiresColorTexture: 0
+  m_TaaSettings:
+    m_Quality: 3
+    m_FrameInfluence: 0.1
+    m_JitterScale: 1
+    m_MipBias: 0
+    m_VarianceClampScale: 0.9
+    m_ContrastAdaptiveSharpening: 0
+  m_Version: 2
 --- !u!1001 &852010163
 PrefabInstance:
   m_ObjectHideFlags: 0
