@@ -20,6 +20,13 @@ public class Page1OfficialStory : MonoBehaviour
     private bool hasRequestedFamilyVoice;
     private int completedDepartureLines;
 
+    // 이어하기와 출발 취소도 같은 미션·현관 상태를 사용한다.
+    internal bool CanShowExitGuide => isActiveAndEnabled && !departing && !departureCommitted &&
+        missions != null && missions.IsActive && missions.CurrentId == "P1_Exit" &&
+        tutorialBridge != null && tutorialBridge.HasCompletedFamilyTutorial &&
+        door != null && door.isActiveAndEnabled && !door.IsExternalInteractionPending &&
+        arrival != null && !arrival.IsRunning && !arrival.HasCompleted;
+
     private void Awake()
     {
         // PlayerInteraction의 첫 대상 탐색 전부터 현관 상호작용을 잠근다.

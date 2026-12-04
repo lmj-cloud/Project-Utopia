@@ -46,6 +46,7 @@ public class Page3StoryController : MonoBehaviour
     [SerializeField] private Animator seatedReactionAnimator;
     public Page3Stage Stage { get { return stage; } }
     public bool MemoryStarted { get { return memory != null && memory.IsPlaying; } }
+    public bool IsArrivalReady { get; private set; }
     public int MedicineCompletionCount { get; private set; }
     public int DialogueCompletionCount { get; private set; }
     [Header("Page3 사고·다음 페이지 인계")]
@@ -162,9 +163,33 @@ public class Page3StoryController : MonoBehaviour
     public void AcceptArrival()
     {
         if (stage != Page3Stage.Loading) return;
-        stage = Page3Stage.S07Playing;
-        if (!memory.TryPlay()) { Fail("S07 시작 조건을 확인하세요."); return; }
-        Release();
+        if (seatedSpawn == null || seatedDirector == null || conversationCamera == null ||
+            tutorialBridge == null || effects == null || !effects.TryAcquire(this))
+        {
+            Fail("저녁 복약 시작 위치와 화면 효과를 확인하세요.");
+            return;
+        }
+        ownsEffects = true;
+        // Page2에서 회상을 마쳤다. 두 씬의 검정 덮개가 겹친 동안 기존 소파 자세와 카메라를 준비한다.
+        player.GetComponent<PlayerMovement>().Teleport(seatedSpawn.position, seatedSpawn.rotation);
+        playerCamera.SynchronizeDirection(seatedSpawn.rotation);
+        ResumeSeatedPose();
+        conversationCamera.Priority = 110;
+        stage = Page3Stage.WakeUp;
+        IsArrivalReady = true;
+        StartCoroutine(RevealMedicine());
+    }
+
+    private IEnumerator RevealMedicine()
+    {
+        yield return effects.Fade(Color.black, 0f);
+        effects.Release(this);
+        ownsEffects = false;
+        // 소파에 앉아 약을 집고 인벤토리를 사용할 수 있도록 상호작용만 복구한다.
+        player.ReleaseControlLock(this);
+        if (gameplayUI != null) gameplayUI.ReleaseHidden(this);
+        stage = Page3Stage.MedicineTutorial;
+        tutorialBridge.Begin();
     }
     public void MemoryCompleted()
     {

@@ -101,6 +101,7 @@ public class Page2StoryController : MonoBehaviour
     [SerializeField] private PageTimelineSequence introTimeline;
     [SerializeField] private PageTimelineSequence glitchTimeline;
     [SerializeField] private PageTimelineSequence defeatTimeline;
+    [SerializeField] private Page2AwardMemory awardMemory;
 
     private void Awake()
     {
@@ -436,20 +437,28 @@ public class Page2StoryController : MonoBehaviour
         if (FadeStartedFrame < 0) { Fail("패배 Fade 시작을 확인하지 못했습니다."); yield break; }
         if (!defeatTimeline.Completed) { Fail("패배 Timeline 취소"); yield break; }
         if (BlackAlpha < .999f) { Fail("패배 화면이 완전히 검어지지 않았습니다."); yield break; }
-        // 다음 씬으로 넘기기 전에 완전 암전 아래에서 이 구간의 카메라·표시 소유권만 반환한다.
+        // 완전 암전 아래에서 넉다운 카메라의 소유권을 시상대 Timeline으로 넘긴다.
+        blackOverlay.alpha = 1f;
         if (traumaPerspective != null) traumaPerspective.Restore();
         onPage2FadeCompleted.Invoke();
         if (officialDialogue != null && TraumaCount != 0)
         {
-            // 실제 쓰러짐과 암전 뒤의 한 줄을 다 읽은 뒤에만 Page3로 인계한다.
+            // 기존 경기 종료 대사는 시상대 공개 전 암전에서 마친다.
             yield return officialDialogue.Play(7, false, 4, 1, this, DialogueProgressMode.Auto, playAfterPlayerDeath: true);
             if (!officialDialogue.LastCompleted) { Fail("경기 종료 대화 취소"); yield break; }
+        }
+        if (awardMemory == null) { Fail("시상대 Timeline 연결 누락"); yield break; }
+        yield return awardMemory.Play();
+        if (!awardMemory.Completed || BlackAlpha < .999f)
+        {
+            Fail("시상대 회상 완료 또는 인계 암전을 확인하지 못했습니다.");
+            yield break;
         }
         SetStage(Page2Stage.Completed);
         CompletionCount++;
         if (story != null) story.SetFlag("Page2DefeatCompleted");
         onPage2Completed.Invoke();
-        Debug.Log("[Page2] 패배 연출 완료. 검은 화면을 유지하며 S07/Page3 연결을 기다립니다.", this);
+        Debug.Log("[Page2] 시상대 회상 완료. 검은 화면을 유지하며 Page3로 인계합니다.", this);
         defeatRoutine = null;
         // 다음 구간의 준비 알림 전에는 입력 잠금과 검은 화면을 해제하지 않는다.
     }
@@ -502,7 +511,8 @@ public class Page2StoryController : MonoBehaviour
         BlendDefeatPose();
         if (kevinHealthBar == null || kevinHealthAnchor == null || healthCamera == null) return;
         Vector3 viewport = healthCamera.WorldToViewportPoint(kevinHealthAnchor.position);
-        bool visible = healthCamera.isActiveAndEnabled && kevinHealthAnchor.gameObject.activeInHierarchy &&
+        bool visible = (awardMemory == null || !awardMemory.IsPlaying) &&
+            healthCamera.isActiveAndEnabled && kevinHealthAnchor.gameObject.activeInHierarchy &&
             viewport.z > 0f && viewport.x > 0f && viewport.x < 1f && viewport.y > 0f && viewport.y < 1f;
         if (visible && RectTransformUtility.ScreenPointToLocalPointInRectangle(
             (RectTransform)kevinHealthBar.parent, healthCamera.ViewportToScreenPoint(viewport), null, out Vector2 local))
@@ -531,6 +541,7 @@ public class Page2StoryController : MonoBehaviour
         if (introTimeline != null) introTimeline.Cancel();
         if (glitchTimeline != null) glitchTimeline.Cancel();
         if (defeatTimeline != null) defeatTimeline.Cancel();
+        if (awardMemory != null) awardMemory.Cancel();
         if (ownsEffects && screenEffects != null) screenEffects.Release(this);
         if (opponent != null) { opponent.ReleaseExecution(this, TraumaPauseRequest); opponent.ReleaseExecution(this, TraumaPauseRequest + 1); }
         if (melee != null) melee.EndScriptedMmaVictim(this);

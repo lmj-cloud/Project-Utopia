@@ -51,7 +51,7 @@ public class Page2Page3Transition : MonoBehaviour
         }
         // Page3의 검은 Overlay와 Intro 잠금이 먼저 준비되어 있으므로 틈이 생기지 않는다.
         receiver.AcceptArrival();
-        if (!receiver.MemoryStarted) yield break;
+        if (!receiver.IsArrivalReady) yield break;
         blackOverlay.alpha = 0;
         Active = null;
         Destroy(gameObject);
