@@ -8,6 +8,7 @@ using UnityEngine;
 public class PlayerAnimatorController : MonoBehaviour
 {
     public Animator CombatAnimator { get { return thirdPersonAnimator; } }
+    internal const float MmaLocomotionBlendSeconds = 0.08f;
 
     /// <summary>
     /// 새 근접 행동 후 복귀할 장비별 이동 Motion이 실제로 연결되어 있는지 확인한다.
@@ -283,6 +284,7 @@ public class PlayerAnimatorController : MonoBehaviour
     private const float FireEnterBlendSeconds = 0.05f;
     private const float FireRecoveryBlendSeconds = 0.1f;
     private const float StandingPistolPoseBlendSeconds = 0.1f;
+    private const float BoxingGuardBlendSeconds = 0.12f;
     private const float StandingRiflePoseBlendSeconds = 0.14f;
     private float fireLayerBlendElapsed = -1f;
     [SerializeField] private string pistolAimState = "UpperLayer.PistolAim";
@@ -415,7 +417,8 @@ public class PlayerAnimatorController : MonoBehaviour
     {
         isDefending = value && !IsDead;
         SetBool(defenseParameter, isDefending);
-        if (!isDefending && (activeUpperState == guardState || activeUpperState == guardHitState)) ResetUpperLayer();
+        if (!isDefending && (activeUpperState == guardState || activeUpperState == guardHitState) &&
+            (equipment == null || equipment.CurrentKind != PlayerEquipmentKind.Gloves)) ResetUpperLayer();
     }
     /// <summary>
     /// 실제 피격 Motion이 준비되었을 때 상체 동작을 정리하고 피격 Trigger를 전달한다.
@@ -1074,7 +1077,7 @@ public class PlayerAnimatorController : MonoBehaviour
             if (requestedAimState == RifleCrouchAimState)
                 StartUpperLayer(requestedAimState, StandingRiflePoseBlendSeconds);
             else
-                BlendUpperAim(StandingRifleAimState, requestedAimState == StandingRifleAimState, StandingRiflePoseBlendSeconds);
+                BlendUpperPose(StandingRifleAimState, requestedAimState == StandingRifleAimState, StandingRiflePoseBlendSeconds);
             return;
         }
         bool standingPistol = UsesStandingPistolLowReady();
@@ -1088,7 +1091,7 @@ public class PlayerAnimatorController : MonoBehaviour
         if (standingPistol && (activeUpperState == pistolAimState ||
             (activeUpperState == null && requestedAimState == pistolAimState)))
         {
-            BlendUpperAim(pistolAimState, requestedAimState == pistolAimState, StandingPistolPoseBlendSeconds);
+            BlendUpperPose(pistolAimState, requestedAimState == pistolAimState, StandingPistolPoseBlendSeconds);
             return;
         }
         if (useStandingPistolLowReady && movement != null && movement.IsCrouching &&
@@ -1100,8 +1103,30 @@ public class PlayerAnimatorController : MonoBehaviour
         bool aimPose = IsUpperAimPose(activeUpperState);
         if (aimPose && activeUpperState != requestedAimState) ResetUpperLayer();
         if (activeUpperState == null && requestedAimState != null) StartUpperLayer(requestedAimState);
-        if (isDefending && equipment != null && equipment.CurrentKind == PlayerEquipmentKind.Gloves &&
-            activeUpperState != guardHitState && activeUpperState != guardState) StartUpperLayer(guardState);
+        if (equipment != null && equipment.CurrentKind == PlayerEquipmentKind.Gloves)
+        {
+            if (activeUpperState == guardHitState)
+            {
+                if (!isDefending)
+                {
+                    FadeUpperPose(BoxingGuardBlendSeconds);
+                    return;
+                }
+                // 가드를 계속 누르면 피격 반동의 마지막 자세에서 곧바로 가드를 이어간다.
+                AnimatorStateInfo reaction = thirdPersonAnimator.GetCurrentAnimatorStateInfo(thirdPersonWeaponLayer);
+                if (reaction.IsName(guardHitState) && reaction.normalizedTime >= 1f)
+                    StartUpperLayer(guardState);
+                return;
+            }
+            if (activeUpperState == guardState || isDefending)
+            {
+                if (activeUpperState != null && activeUpperState != guardState)
+                    StartUpperLayer(guardState, BoxingGuardBlendSeconds);
+                else
+                    BlendUpperPose(guardState, isDefending, BoxingGuardBlendSeconds);
+                return;
+            }
+        }
         if (activeUpperState == null) { thirdPersonAnimator.SetLayerWeight(thirdPersonWeaponLayer, 0f); return; }
         if (Time.frameCount <= upperStartedFrame) return;
         UpdateFireLayerWeight();
@@ -1117,7 +1142,7 @@ public class PlayerAnimatorController : MonoBehaviour
             // 기존 복귀 전환이 끝날 때까지 레이어를 유지한다. 조준 복귀도 같은 시간 동안 연결한다.
             if (upper.normalizedTime < 1f) return;
             if (requestedAimState != null) StartUpperLayer(requestedAimState, FireRecoveryBlendSeconds);
-            else if (standingPistol) FadeUpperAim(StandingPistolPoseBlendSeconds);
+            else if (standingPistol) FadeUpperPose(StandingPistolPoseBlendSeconds);
             else if (!transitioning)
             {
                 if (CanPlay(thirdPersonAnimator, upperNeutralState, thirdPersonWeaponLayer))
@@ -1135,7 +1160,7 @@ public class PlayerAnimatorController : MonoBehaviour
         {
             float blendSeconds = standingPistol ? StandingPistolPoseBlendSeconds : StandingRiflePoseBlendSeconds;
             if (requestedAimState != null) StartUpperLayer(requestedAimState, blendSeconds);
-            else FadeUpperAim(blendSeconds);
+            else FadeUpperPose(blendSeconds);
             return;
         }
         if ((reload && !isReloading) || upper.IsName(upperNeutralState) ||
@@ -1153,11 +1178,11 @@ public class PlayerAnimatorController : MonoBehaviour
             state == RifleCrouchAimState || state == StandingRifleAimState);
     }
 
-    private void BlendUpperAim(string state, bool isAimRequested, float blendSeconds)
+    private void BlendUpperPose(string state, bool isRequested, float blendSeconds)
     {
-        if (!isAimRequested)
+        if (!isRequested)
         {
-            FadeUpperAim(blendSeconds);
+            FadeUpperPose(blendSeconds);
             return;
         }
 
@@ -1176,7 +1201,7 @@ public class PlayerAnimatorController : MonoBehaviour
             Mathf.MoveTowards(weight, 1f, Time.deltaTime / blendSeconds));
     }
 
-    private void FadeUpperAim(float blendSeconds)
+    private void FadeUpperPose(float blendSeconds)
     {
         // 빈 Neutral 포즈를 섞기 전에 레이어를 내려 현재 Base의 자세로 복귀한다.
         fireLayerBlendElapsed = -1f;
@@ -1333,7 +1358,7 @@ public class PlayerAnimatorController : MonoBehaviour
         // MMA 공격의 마지막 자세에서 이동 자세로 짧게 연결한다. 공격 진입과 타격 이벤트 시점은 유지한다.
         if (kind == PlayerEquipmentKind.Gloves && thirdPersonAnimator.GetCurrentAnimatorStateInfo(0).IsTag("FullBodyAction"))
         {
-            thirdPersonAnimator.CrossFadeInFixedTime(path, 0.08f, 0, 0f);
+            thirdPersonAnimator.CrossFadeInFixedTime(path, MmaLocomotionBlendSeconds, 0, 0f);
         }
         else
         {

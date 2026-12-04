@@ -56,6 +56,8 @@ public class InteractableObject : MonoBehaviour
     private float nextInteractionTime;
 
     public bool IsPickup => interactionType == InteractionType.Pickup;
+    internal bool HasAcceptedInteraction => hasInteracted;
+    internal ItemData CheckpointItem => itemData;
     public bool IsExternalInteractionPending => isActiveAndEnabled && waitForExternalCompletion && interactionInProgress;
     /// <summary>
     /// 외부 완료 대기 중인 조사 요청을 확정하고 해당 오브젝트를 비활성화한다.
@@ -117,6 +119,8 @@ public class InteractableObject : MonoBehaviour
                 onInventoryFull.Invoke();
                 return false;
             }
+            if (inventory.TryGetComponent<CommonUiAudio>(out var commonAudio))
+                commonAudio.Play(CommonUiCue.Pickup);
         }
 
         hasInteracted = true;

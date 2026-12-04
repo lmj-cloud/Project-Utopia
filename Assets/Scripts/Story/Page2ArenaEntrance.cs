@@ -1,6 +1,8 @@
 ﻿using System.Collections;
 using UnityEngine;
 using Unity.Cinemachine;
+using UnityEngine.Playables;
+using UnityEngine.Timeline;
 
 /// <summary>기존 Page2 도착과 경기 시작 사이의 가족 발견/링 입장만 연결한다.</summary>
 public class Page2ArenaEntrance : MonoBehaviour
@@ -15,6 +17,7 @@ public class Page2ArenaEntrance : MonoBehaviour
     [SerializeField] private ScreenEffectController screenEffects;
     [SerializeField] private CanvasGroup blackOverlay;
     [SerializeField] private Transform combatSpawn;
+    [SerializeField] private Transform arrivalSpawn;
     [SerializeField] private Collider ringTrigger;
     [Header("실제 링 내부에서만 상대 활성화")]
     [SerializeField] private GameObject ringOpponent;
@@ -62,7 +65,55 @@ public class Page2ArenaEntrance : MonoBehaviour
         FamilyCompleted = true;
         AwaitingRing = true;
         Release();
+        story.SaveFamilyCheckpoint();
     }
+
+    internal bool RestoreAfterFamily(bool inRing)
+    {
+        if (ringTrigger == null || ringOpponent == null || opponentActivationArea == null) return false;
+        // 경기 전 저장이 새 링 안쪽을 가리키거나 경기 저장이 상판 밖을 가리키면 해당 단계의 스폰을 쓴다.
+        Vector3 position = player.transform.position;
+        bool insideRing = opponentActivationArea.bounds.Contains(position + Vector3.up * .8f);
+        if (insideRing != inRing || !UtopiaSaveSession.IsSafeCheckpointPosition(player, position))
+        {
+            Transform spawn = inRing ? combatSpawn : arrivalSpawn;
+            if (!UtopiaSaveSession.TryRestoreAtCheckpointAnchor(player, spawn)) return false;
+        }
+        if (!RestoreFamilyPlayerHeight()) return false;
+        FamilyCompleted = true;
+        AwaitingRing = !inRing;
+        RingCompleted = inRing;
+        isEnteringRing = false;
+        ringTrigger.gameObject.SetActive(!inRing);
+        ringTrigger.enabled = !inRing;
+        ringOpponent.SetActive(inRing);
+        RingStartCount = inRing ? 1 : 0;
+        OpponentActivationCount = inRing ? 1 : 0;
+        return true;
+    }
+
+    private bool RestoreFamilyPlayerHeight()
+    {
+        PlayableDirector director = familySpotting != null ? familySpotting.Director : null;
+        PlayerAnimatorController playerAnimator = player.GetComponent<PlayerAnimatorController>();
+        if (director == null || director.playableAsset == null ||
+            playerAnimator == null || playerAnimator.CombatAnimator == null) return false;
+
+        Animator animator = playerAnimator.CombatAnimator;
+        foreach (PlayableBinding output in director.playableAsset.outputs)
+        {
+            AnimationTrack track = output.sourceObject as AnimationTrack;
+            if (track == null || director.GetGenericBinding(track) != animator) continue;
+
+            // 가족 연출을 건너뛰어도 기존 보행 높이를 적용해 접지와 표면 발소리를 복원한다.
+            Vector3 localPosition = animator.transform.localPosition;
+            localPosition.y = track.position.y;
+            animator.transform.localPosition = localPosition;
+            return true;
+        }
+        return false;
+    }
+
     public void RingEntered()
     {
         if (!isActiveAndEnabled || !AwaitingRing || IsRunning || RingCompleted || !player.CanControlPlayer) return;

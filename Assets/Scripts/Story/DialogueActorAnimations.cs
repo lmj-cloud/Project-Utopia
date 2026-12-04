@@ -24,6 +24,13 @@ public class DialogueActorAnimations : MonoBehaviour
     }
     private void Presented(int index, string name, string text)
     {
+        // 화면에 이름을 표시해도 속말, 기억, 나레이션은 장면 속 인물의 입을 움직이지 않는다.
+        if (dialogue.CurrentSpeaker == DialogueSpeaker.Narration ||
+            dialogue.CurrentSpeaker == DialogueSpeaker.Internal)
+        {
+            ResetActors();
+            return;
+        }
         speaking = true;
         foreach (Actor actor in actors)
         {

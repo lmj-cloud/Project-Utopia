@@ -11,6 +11,7 @@ using UnityEngine.EventSystems;
 public class InventoryUI : MonoBehaviour
 {
     private const int EquipmentCategory = 0;
+    private const int AffinityCategory = 4;
     private const float OpenDuration = 0.25f;
     private const float CloseDuration = 0.18f;
     private enum PanelState { Closed, Opening, Open, Closing }
@@ -22,6 +23,7 @@ public class InventoryUI : MonoBehaviour
     private float startScale;
     [Header("Inventory")]
     [SerializeField] private PlayerInventory inventory;
+    [SerializeField] private CommonUiAudio commonAudio;
 
     [Header("List UI")]
     [SerializeField] private GameObject inventoryPanel;
@@ -238,7 +240,7 @@ public class InventoryUI : MonoBehaviour
     public void Toggle()
     {
         if (panelState == PanelState.Closing || !IsOpen) Open();
-        else Close();
+        else CloseFromInput();
     }
 
     /// <summary>
@@ -266,6 +268,7 @@ public class InventoryUI : MonoBehaviour
             if (playerInterface != null) playerInterface.SetActive(false);
         }
         BeginPanelTransition(PanelState.Opening);
+        PlayCue(CommonUiCue.Open);
     }
 
     /// <summary>
@@ -274,9 +277,25 @@ public class InventoryUI : MonoBehaviour
     [ContextMenu("Inventory/Close UI Preview")]
     public void Close()
     {
-        if (!Application.isPlaying || !IsOpen || panelState == PanelState.Closing) return;
+        TryClose();
+    }
+
+    public void CloseFromInput()
+    {
+        if (TryClose()) PlayCue(CommonUiCue.Cancel);
+    }
+
+    private bool TryClose()
+    {
+        if (!Application.isPlaying || !IsOpen || panelState == PanelState.Closing) return false;
         CancelSlotDrag();
         BeginPanelTransition(PanelState.Closing);
+        return true;
+    }
+
+    private void PlayCue(CommonUiCue cue)
+    {
+        if (commonAudio != null) commonAudio.Play(cue);
     }
 
     private void FinishClose()
@@ -388,7 +407,7 @@ public class InventoryUI : MonoBehaviour
         if (shownItem != null)
         {
             long total = inventory.GetTotalQuantity(shownItem);
-            if (total <= 0) CloseDetails();
+            if (total <= 0) TryCloseDetails();
             else SetDetailText(shownItem, (int)System.Math.Min(total, int.MaxValue));
         }
         RefreshEquipment();
@@ -456,10 +475,15 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     public void ShowSlotDetails(InventorySlotUI slot, ItemData item, int quantity)
     {
+        ShowSlotDetails(slot, item, quantity, true);
+    }
+
+    internal void ShowSlotDetails(InventorySlotUI slot, ItemData item, int quantity, bool playCue)
+    {
         // 장비 페이지의 등록 슬롯은 상세 표시 없이 기존 슬롯 입력만 처리한다.
         if (currentCategory == 0) return;
         if (!InteractionAllowed || dragSource != null || item == null || quantity <= 0) return;
-        ShowDetails(item, quantity);
+        ShowDetails(item, quantity, playCue);
         shownSlot = slot;
         selectedInventoryItem = item;
         selectedInventoryIndex = slot.SlotIndex;
@@ -473,7 +497,7 @@ public class InventoryUI : MonoBehaviour
     public void HideSlotDetails(InventorySlotUI slot)
     {
         // hover 종료는 상세를 유지하고, 사라진 아이템만 닫는다.
-        if (shownSlot == slot && shownItem != null && inventory != null && inventory.GetTotalQuantity(shownItem) <= 0) CloseDetails();
+        if (shownSlot == slot && shownItem != null && inventory != null && inventory.GetTotalQuantity(shownItem) <= 0) TryCloseDetails();
     }
 
     /// <summary>
@@ -490,6 +514,11 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     public void ShowDetails(ItemData item, int quantity)
     {
+        ShowDetails(item, quantity, false);
+    }
+
+    private void ShowDetails(ItemData item, int quantity, bool playCue)
+    {
         // 슬롯 클릭 외의 직접 호출도 장비 페이지에서는 Detail을 열지 못하게 한다.
         if (currentCategory == 0) return;
         if (!InteractionAllowed || item == null || quantity <= 0) return;
@@ -499,7 +528,8 @@ public class InventoryUI : MonoBehaviour
         shownItem = item;
         SetDetailText(item, inventory != null ? (int)System.Math.Min(inventory.GetTotalQuantity(item), int.MaxValue) : quantity);
         UpdateSelection();
-        if (detailState == DetailState.Closed) StartDetail(true);
+        if (detailState == DetailState.Closed) StartDetail(true, playCue);
+        else if (playCue && detailState == DetailState.Open) PlayCue(CommonUiCue.Confirm);
     }
     /// <summary>
     /// 아이템 이름과 설명 등 상세 텍스트를 연결된 UI에 반영한다.
@@ -521,7 +551,7 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     public void HideDetails(ItemData item)
     {
-        if (shownItem == item) CloseDetails();
+        if (shownItem == item) TryCloseDetails();
     }
 
     /// <summary>
@@ -553,10 +583,12 @@ public class InventoryUI : MonoBehaviour
             if (IsOpen && !warnedSetup) Debug.LogWarning("InventoryUI: 페이지 RectTransform/CanvasGroup, 독립 Content/ScrollRect, 카테고리를 연결하세요.", this);
             warnedSetup = true; return;
         }
+        if (changingCategory && requestedCategory == index) return;
         requestedCategory = index;
         if (!changingCategory && index == currentCategory) return;
         CancelSlotDrag();
         if (categoryRoutine == null) categoryRoutine = StartCoroutine(ChangeCategory(displayRevision));
+        PlayCue(index == AffinityCategory ? CommonUiCue.Open : CommonUiCue.Confirm);
     }
     /// <summary>
     /// 분류 전환 중 표시와 이전 상세 애니메이션을 정리하고 새 페이지를 갱신한다.
@@ -565,7 +597,7 @@ public class InventoryUI : MonoBehaviour
     {
         changingCategory = true;
         SetPageInput(false);
-        CloseDetails();
+        TryCloseDetails();
         yield return null;
         while (detailState == DetailState.Closing && revision == displayRevision) yield return null;
         while (revision == displayRevision && currentCategory != requestedCategory)
@@ -677,19 +709,24 @@ public class InventoryUI : MonoBehaviour
     /// </summary>
     public void CloseDetails()
     {
+        TryCloseDetails(true);
+    }
+
+    private void TryCloseDetails(bool playCue = false)
+    {
         if (!Application.isPlaying || !IsOpen || detailState == DetailState.Closed || detailState == DetailState.Closing) return;
-        StartDetail(false);
+        StartDetail(false, playCue);
     }
     /// <summary>
     /// 상세 전환 요청 번호를 갱신하고 실제 애니메이션 Coroutine을 시작한다.
     /// </summary>
-    private void StartDetail(bool open)
+    private void StartDetail(bool open, bool playCue)
     {
         detailRevision++;
         if (detailRoutine != null) StopCoroutine(detailRoutine);
         detailState = open ? DetailState.Opening : DetailState.Closing;
         SetDetailInput(false);
-        detailRoutine = StartCoroutine(PlayDetail(open, detailRevision));
+        detailRoutine = StartCoroutine(PlayDetail(open, detailRevision, playCue));
     }
     /// <summary>
     /// 상세 패널의 Animator·State·Clip 참조가 실제 재생 가능한지 확인한다.
@@ -705,7 +742,7 @@ public class InventoryUI : MonoBehaviour
     /// <summary>
     /// 요청이 유효한 동안 상세 애니메이션의 진입·완료를 감시하고 배치를 적용한다.
     /// </summary>
-    private IEnumerator PlayDetail(bool open, int revision)
+    private IEnumerator PlayDetail(bool open, int revision, bool playCue)
     {
         yield return null;
         AnimationClip clip = open ? detailOpenClip : detailCloseClip;
@@ -728,6 +765,11 @@ public class InventoryUI : MonoBehaviour
             AnimatorStateInfo info = detailAnimator.GetCurrentAnimatorStateInfo(0);
             AnimatorClipInfo[] clips = detailAnimator.GetCurrentAnimatorClipInfo(0);
             if (info.fullPathHash != hash || clips.Length == 0 || clips[0].clip != clip) { FailDetail(); yield break; }
+            if (playCue)
+            {
+                playCue = false;
+                PlayCue(open ? CommonUiCue.Open : CommonUiCue.Cancel);
+            }
             if (!detailAnimator.IsInTransition(0) && info.normalizedTime >= 1f)
             {
                 detailProgress = open ? 1f : 0f;
@@ -807,7 +849,7 @@ public class InventoryUI : MonoBehaviour
                 ExecuteEvents.GetEventHandler<IPointerClickHandler>(target) != null ||
                 ExecuteEvents.GetEventHandler<IPointerDownHandler>(target) != null)) return;
         }
-        CloseDetails();
+        TryCloseDetails();
     }
 
     private void ExpandScrollableContent()
@@ -935,7 +977,11 @@ public class InventoryUI : MonoBehaviour
         if (entry == null || entry.Item != slot.Item || entry.Quantity != slot.Quantity) return false;
         ItemData selectedItem = entry.Item;
         bool success = inventory.TryAssignFirstEmpty(slot.SlotIndex);
-        if (success) StorageItemEquipped?.Invoke(selectedItem);
+        if (success)
+        {
+            PlayCue(CommonUiCue.Confirm);
+            StorageItemEquipped?.Invoke(selectedItem);
+        }
         return success;
     }
 
@@ -949,14 +995,20 @@ public class InventoryUI : MonoBehaviour
         {
             InventoryEntry entry = inventory.GetEntry(false, i);
             if (entry != null && entry.Item == shownItem && entry.Quantity > 0)
-            { inventory.TryMove(false, i, true, index, entry.Item, entry.Quantity); return; }
+            {
+                if (inventory.TryMove(false, i, true, index, entry.Item, entry.Quantity)) PlayCue(CommonUiCue.Confirm);
+                return;
+            }
         }
     }
     /// <summary>
     /// 아이템 수량을 버리지 않고 해당 퀵슬롯의 등록만 해제한다.
     /// </summary>
     public void UnassignQuickSlot(InventorySlotUI slot)
-    { if (InteractionAllowed && slot != null && slot.IsEquipped && inventory != null) inventory.UnassignQuickSlot(slot.SlotIndex); }
+    {
+        if (InteractionAllowed && slot != null && slot.IsEquipped && inventory != null &&
+            inventory.UnassignQuickSlot(slot.SlotIndex)) PlayCue(CommonUiCue.Confirm);
+    }
     /// <summary>
     /// 현재 장비 선택에 맞는 인벤토리 표시를 갱신한다.
     /// </summary>

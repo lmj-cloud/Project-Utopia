@@ -14,6 +14,7 @@ public class NPCDialogue : MonoBehaviour
     [SerializeField] private DialogueProgressMode progressMode = DialogueProgressMode.Manual;
     [SerializeField, Min(0)] private int officialFirst;
     [SerializeField, Min(1)] private int officialCount = int.MaxValue;
+    [SerializeField, Min(0f)] private float officialReadDelayMultiplier = 1f;
 
     [Header("First Dialogue Character Unlock")]
     [SerializeField] private AffinityCharacterData affinityCharacter;
@@ -26,7 +27,11 @@ public class NPCDialogue : MonoBehaviour
     [SerializeField] private DialogueSpeaker[] lineSpeakers = new DialogueSpeaker[0];
     [Header("Completion")]
     [SerializeField] private UnityEvent onDialogueCompleted = new();
+    [SerializeField] private bool completeOnce;
+    [SerializeField] private NPCDialogue sharedConversationPartner;
     private bool dialogueInProgress;
+    private bool hasCompletedDialogue;
+    public bool IsDialogueInProgress => dialogueInProgress;
     [Header("Dialogue Animation")]
     [SerializeField] private Animator dialogueAnimator;
     [SerializeField] private NPCLookAtPlayer dialogueLookAt;
@@ -48,6 +53,7 @@ public class NPCDialogue : MonoBehaviour
         get
         {
             if (!isActiveAndEnabled || dialogueInProgress || dialogueUI == null ||
+                (completeOnce && hasCompletedDialogue) ||
                 !dialogueUI.IsReady || dialogueUI.IsOpen || dialogueUI.WasClosedThisFrame)
                 return false;
             if (officialScript != null)
@@ -65,20 +71,25 @@ public class NPCDialogue : MonoBehaviour
     /// </summary>
     public void StartDialogue()
     {
-        if (!isActiveAndEnabled || dialogueInProgress) return;
+        TryStartDialogue();
+    }
+
+    internal bool TryStartDialogue()
+    {
+        if (!isActiveAndEnabled || dialogueInProgress) return false;
         if (dialogueUI == null)
         {
             Debug.LogWarning($"{name}의 Dialogue UI가 연결되지 않았습니다.");
-            return;
+            return false;
         }
 
         // 대화를 닫은 프레임에는 F 상호작용으로 다시 열지 않는다.
         if (dialogueUI.IsOpen || dialogueUI.WasClosedThisFrame)
         {
-            return;
+            return false;
         }
 
-        if (!CanStartDialogue) return;
+        if (!CanStartDialogue) return false;
         if (flow != null) { requestedStage = flow.CurrentStage; flowRevision = flow.Revision; }
         // 첫 문장 이벤트가 Open 안에서 발생하므로 소유 상태와 구독을 먼저 준비한다.
         dialogueInProgress = true;
@@ -98,7 +109,8 @@ public class NPCDialogue : MonoBehaviour
                 texts.Add(line.text); names.Add(line.speaker); speakers.Add(line.speakerKind);
             }
             opened = dialogueUI.TryOpenNamedSequence(texts.ToArray(), names.ToArray(), true,
-                () => { if (this != null) CompleteDialogue(); }, () => { if (this != null) CancelDialogueAnimation(); }, speakers.ToArray(), mode);
+                () => { if (this != null) CompleteDialogue(); }, () => { if (this != null) CancelDialogueAnimation(); }, speakers.ToArray(),
+                mode, autoReadDelayMultiplier: officialReadDelayMultiplier);
         }
         else
         {
@@ -108,14 +120,14 @@ public class NPCDialogue : MonoBehaviour
         if (!opened)
         {
             CancelDialogueAnimation();
+            return false;
         }
-        else if (dialogueInProgress)
-        {
-            // 첫 문장 이벤트에서 즉시 취소될 수도 있으므로, 성공과 현재 소유 상태를 함께 검사한다.
-            StartDialogueLookAt();
-            UnlockDialogueCharacter();
-            Started?.Invoke(this);
-        }
+        // 첫 문장 이벤트에서 즉시 취소될 수도 있으므로, 성공과 현재 소유 상태를 함께 검사한다.
+        if (!dialogueInProgress) return false;
+        StartDialogueLookAt();
+        UnlockDialogueCharacter();
+        Started?.Invoke(this);
+        return true;
     }
     /// <summary>실제 대화 시작 성공 뒤 최초 해금에 성공한 인물에게만 호감도를 한 번 지급한다.</summary>
     private void UnlockDialogueCharacter()
@@ -137,11 +149,28 @@ public class NPCDialogue : MonoBehaviour
         int revision = flowRevision;
         if (isActiveAndEnabled)
         {
+            hasCompletedDialogue = true;
             if (tutorial != null) tutorial.OnDialogueCompleted(this);
-            onDialogueCompleted.Invoke();
-            Completed?.Invoke(this);
+            NotifyCompleted();
+            // 한 번의 공동 대화가 끝난 때 두 번째 인물의 기존 완료 이벤트도 보고한다.
+            if (sharedConversationPartner != null && sharedConversationPartner != this)
+                sharedConversationPartner.CompleteSharedConversation();
             if (flow != null) flow.TryCompleteStage(stage, revision, this);
         }
+    }
+
+    private void CompleteSharedConversation()
+    {
+        if (hasCompletedDialogue) return;
+        hasCompletedDialogue = true;
+        UnlockDialogueCharacter();
+        NotifyCompleted();
+    }
+
+    private void NotifyCompleted()
+    {
+        onDialogueCompleted.Invoke();
+        Completed?.Invoke(this);
     }
 
     /// <summary>

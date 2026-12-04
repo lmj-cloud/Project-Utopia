@@ -27,7 +27,12 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
     private const float DaggerOutroBlend = 0.255f;
     private const float DaggerLocomotionLead = 0.105f;
     private const float DaggerLocomotionBlend = 0.10f;
+    private const float LowReadyGripDepth = 0.016f;
+    private const float RaisedGripDepth = 0.024f;
     private static readonly int PistolLocomotion = Animator.StringToHash("Base Layer.Pistol.Locomotion");
+    private static readonly int PistolAimUpper = Animator.StringToHash("UpperLayer.PistolAim");
+    private static readonly int PistolCrouchAimUpper = Animator.StringToHash("UpperLayer.PistolCrouchAim");
+    private static readonly int PistolFireUpper = Animator.StringToHash("UpperLayer.PistolFire");
     // 실제 장갑과 손잡이 메시에서 측정한 오른손 축 기준 거리(m). 총구 방향은 유지한다.
     private static readonly Vector3 PistolGripOffsetMeters = new Vector3(0.02058f, -0.03490f, -0.00936f);
 
@@ -48,6 +53,7 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
     private Transform pistolMount;
     private Vector3 originalPistolPosition;
     private Vector3 lowReadyPistolPosition;
+    private Vector3 pistolGripDepthAxis;
     private int pistolUpperLayer;
     private int pistolDrawLayer;
 
@@ -113,11 +119,14 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
             pistolMount = mount;
             originalPistolPosition = mount.localPosition;
             lowReadyPistolPosition = originalPistolPosition + rightHand.InverseTransformVector(rightHand.rotation * PistolGripOffsetMeters);
+            // Page4 권총 총구는 소켓의 -Z를 향한다. 손가락을 맞춘 뒤 남은 간격은 총열 축을 따라 조정한다.
+            pistolGripDepthAxis = rightHand.InverseTransformVector(mount.forward);
             pistolUpperLayer = animator.GetLayerIndex("UpperLayer");
             pistolDrawLayer = animator.GetLayerIndex("EquipmentDraw");
         }
 
         float weight = 0f;
+        float raisedWeight = 0f;
         if (equipment.CurrentKind == PlayerEquipmentKind.Pistol)
         {
             if (animator.GetCurrentAnimatorStateInfo(0).fullPathHash == PistolLocomotion) weight = 1f;
@@ -126,10 +135,43 @@ public sealed class Page4EquipmentDraw : MonoBehaviour
                 float target = animator.GetNextAnimatorStateInfo(0).fullPathHash == PistolLocomotion ? 1f : 0f;
                 weight = Mathf.Lerp(weight, target, animator.GetAnimatorTransitionInfo(0).normalizedTime);
             }
-            if (pistolUpperLayer >= 0) weight *= 1f - animator.GetLayerWeight(pistolUpperLayer);
-            if (pistolDrawLayer >= 0) weight *= 1f - animator.GetLayerWeight(pistolDrawLayer);
+            if (pistolUpperLayer >= 0)
+            {
+                float upperWeight = animator.GetLayerWeight(pistolUpperLayer);
+                weight *= 1f - upperWeight;
+                raisedWeight = upperWeight * GetRaisedPistolGripWeight(animator);
+            }
+            if (pistolDrawLayer >= 0)
+            {
+                float locomotionWeight = 1f - animator.GetLayerWeight(pistolDrawLayer);
+                weight *= locomotionWeight;
+                raisedWeight *= locomotionWeight;
+            }
         }
-        pistolMount.localPosition = Vector3.Lerp(originalPistolPosition, lowReadyPistolPosition, weight);
+
+        float gripDepth = weight * LowReadyGripDepth + raisedWeight * RaisedGripDepth;
+        // 기존 탄창이 왼손에 넘어가는 순간에는 재장전용 부착 좌표를 사용한다.
+        if (equipment.CurrentWeapon != null && equipment.CurrentWeapon.IsReloading) gripDepth = 0f;
+        pistolMount.localPosition = Vector3.Lerp(originalPistolPosition, lowReadyPistolPosition, weight) +
+            pistolGripDepthAxis * gripDepth;
+    }
+
+    private float GetRaisedPistolGripWeight(Animator animator)
+    {
+        int currentState = animator.GetCurrentAnimatorStateInfo(pistolUpperLayer).fullPathHash;
+        float weight = UsesRaisedPistolGrip(currentState) ? 1f : 0f;
+        if (animator.IsInTransition(pistolUpperLayer))
+        {
+            int nextState = animator.GetNextAnimatorStateInfo(pistolUpperLayer).fullPathHash;
+            float next = UsesRaisedPistolGrip(nextState) ? 1f : 0f;
+            weight = Mathf.Lerp(weight, next, animator.GetAnimatorTransitionInfo(pistolUpperLayer).normalizedTime);
+        }
+        return weight;
+    }
+
+    private static bool UsesRaisedPistolGrip(int state)
+    {
+        return state == PistolAimUpper || state == PistolCrouchAimUpper || state == PistolFireUpper;
     }
 
     private void UpdateEquipmentDraw()

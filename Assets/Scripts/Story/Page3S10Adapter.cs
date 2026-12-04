@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using System.Collections;
+using UnityEngine.Playables;
 using Capstone.Direction.Workspace.S10;
 
 /// <summary>원본 S10의 Signal·트럭 연출을 보존하며 직접 운전 차량에서 연출 리그로 인계한다.</summary>
@@ -52,6 +53,7 @@ public class Page3S10Adapter : MonoBehaviour
         if (sequence != null)
         {
             sequence.onCancelled.AddListener(Cancelled);
+            sequence.onImpact.AddListener(HoldImpactFrame);
             sequence.sequence.director.played += OriginalTimelineStarted;
         }
     }
@@ -218,6 +220,23 @@ public class Page3S10Adapter : MonoBehaviour
         Gizmos.DrawWireSphere(contactPoint.position, .35f);
     }
 
+    private void HoldImpactFrame()
+    {
+        if (owned && !completed) StartCoroutine(ImpactPause());
+    }
+
+    private IEnumerator ImpactPause()
+    {
+        // Play 상태를 유지한 채 충돌 프레임만 짧게 잡는다. 게임 전체 시간은 건드리지 않는다.
+        var graph = sequence.sequence.director.playableGraph;
+        if (!graph.IsValid() || graph.GetRootPlayableCount() == 0) yield break;
+        var root = graph.GetRootPlayable(0);
+        double speed = root.GetSpeed();
+        root.SetSpeed(0d);
+        yield return new WaitForSecondsRealtime(.18f);
+        if (root.IsValid()) root.SetSpeed(speed);
+    }
+
     private void Update()
     {
         if (owned && !completed && sequence.Phase == "Blackout") story.AccidentFadeStarted();
@@ -272,6 +291,7 @@ public class Page3S10Adapter : MonoBehaviour
         if (sequence != null)
         {
             sequence.onCancelled.RemoveListener(Cancelled);
+            sequence.onImpact.RemoveListener(HoldImpactFrame);
             sequence.sequence.director.played -= OriginalTimelineStarted;
             if (sequence.Active) sequence.Cancel();
         }

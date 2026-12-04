@@ -41,6 +41,7 @@ public sealed class S03PlayerIntegration : MonoBehaviour
     private bool isPanning;
     private bool ownsLocks;
     private bool receivedEndSignal;
+    private bool handingOffDoor;
     private float startedAt;
     private Vector3 originalPlayerPosition;
     private Quaternion originalPlayerRotation;
@@ -246,6 +247,14 @@ public sealed class S03PlayerIntegration : MonoBehaviour
             SequenceCancelled();
     }
 
+    internal void StopForDoorHandoff()
+    {
+        // 화면과 입력을 인수한 Page1 전환이 현관 상호작용의 완료 여부를 결정한다.
+        handingOffDoor = true;
+        try { Cancel(); }
+        finally { handingOffDoor = false; }
+    }
+
     /// <summary>취소는 진행 이벤트 없이 원래 위치로 복구하고 자기 소유권만 해제한다.</summary>
     public void SequenceCancelled()
     {
@@ -270,7 +279,7 @@ public sealed class S03PlayerIntegration : MonoBehaviour
             screen.Clear();
         RestoreCameraPose();
         ReleaseLocks();
-        if (doorInteraction != null)
+        if (!handingOffDoor && doorInteraction != null)
             doorInteraction.CancelExternalInteraction();
     }
 

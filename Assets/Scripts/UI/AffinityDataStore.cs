@@ -55,6 +55,58 @@ public class AffinityDataStore : MonoBehaviour
     public event System.Action<AffinityCharacterData> CharacterUnlocked;
     public int CharacterCount => characters.Length;
 
+    [System.Serializable]
+    internal sealed class CheckpointValue
+    {
+        public string id;
+        public bool unlocked;
+        public int affinity;
+        public int health;
+        public int attack;
+        public int defense;
+        public int agility;
+    }
+
+    internal List<CheckpointValue> CaptureCheckpoint()
+    {
+        Initialize();
+        var result = new List<CheckpointValue>();
+        foreach (CharacterState state in states)
+        {
+            result.Add(new CheckpointValue
+            {
+                id = state.Data.CharacterId,
+                unlocked = state.IsUnlocked,
+                affinity = state.Affinity,
+                health = state.GetStatus(PersonnelStatKind.Health),
+                attack = state.GetStatus(PersonnelStatKind.Attack),
+                defense = state.GetStatus(PersonnelStatKind.Defense),
+                agility = state.GetStatus(PersonnelStatKind.Agility)
+            });
+        }
+        return result;
+    }
+
+    internal void RestoreCheckpoint(List<CheckpointValue> checkpoint)
+    {
+        if (checkpoint == null) return;
+        foreach (CheckpointValue value in checkpoint)
+        {
+            if (value == null) continue;
+            CharacterState state = GetState(value.id);
+            if (state == null) continue;
+            if (value.unlocked) state.Unlock();
+            state.SetAffinity(Mathf.Clamp(value.affinity, 0, state.Data.AffinityMaximum));
+            int max = state.Data.StatusMaximum;
+            state.SetStatus(PersonnelStatKind.Health, Mathf.Clamp(value.health, 0, max));
+            state.SetStatus(PersonnelStatKind.Attack, Mathf.Clamp(value.attack, 0, max));
+            state.SetStatus(PersonnelStatKind.Defense, Mathf.Clamp(value.defense, 0, max));
+            state.SetStatus(PersonnelStatKind.Agility, Mathf.Clamp(value.agility, 0, max));
+            // 초기 해금 보상과 알림을 재생하지 않고 사용하는 UI만 동기화한다.
+            Changed?.Invoke(value.id);
+        }
+    }
+
     private void Awake() { Initialize(); }
 
     /// <summary>비활성 페이지에서는 Awake보다 조회가 먼저 올 수 있다. 최초 한 번만 초기 데이터를 복사한다.</summary>

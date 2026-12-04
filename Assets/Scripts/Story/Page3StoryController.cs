@@ -41,6 +41,9 @@ public class Page3StoryController : MonoBehaviour
     private bool drivingDialogueStarted;
     private bool drivingDialogueCompleted;
     private bool completingAccident;
+    private int medicineUseRevision;
+    private readonly StoryNod familyNod = new StoryNod();
+    [SerializeField] private Animator seatedReactionAnimator;
     public Page3Stage Stage { get { return stage; } }
     public bool MemoryStarted { get { return memory != null && memory.IsPlaying; } }
     public int MedicineCompletionCount { get; private set; }
@@ -116,11 +119,45 @@ public class Page3StoryController : MonoBehaviour
         yield return null;
         player.GetComponent<PlayerStatus>().RestoreFullStatus();
         player.GetComponent<PlayerEquipment>().RestoreEquipment(PlayerEquipmentKind.BareHands);
+        bool playIntro = true;
+        yield return UtopiaSaveSession.PreparePage(UtopiaCheckpoints.Page3Memory, player, missions,
+            RestoreWalkToCar, value => playIntro = value);
+        if (!playIntro) yield break;
         if (Page2Page3Transition.Active != null)
         {
             if (!Page2Page3Transition.Active.NotifyReady(this)) Fail("Page2 인계 요청 불일치");
         }
         else AcceptArrival();
+    }
+    private bool RestoreWalkToCar(UtopiaSaveData record)
+    {
+        if (record.checkpoint != UtopiaCheckpoints.Page3Car || standingSpawn == null || vehicle == null ||
+            tutorialBridge == null || !missions.IsCompleted("P3_Medicine") || wifeExitWaypoints.Length == 0 ||
+            wifeExitWaypoints[wifeExitWaypoints.Length - 1] == null || sonExitEnd == null || daughterExitEnd == null)
+            return false;
+        Transform wifeEnd = wifeExitWaypoints[wifeExitWaypoints.Length - 1];
+        wife.transform.SetPositionAndRotation(wifeEnd.position, wifeEnd.rotation);
+        son.SetPositionAndRotation(sonExitEnd.position, sonExitEnd.rotation);
+        daughter.SetPositionAndRotation(daughterExitEnd.position, daughterExitEnd.rotation);
+        wife.enabled = false;
+        WifeExitCompleted = CompleteFamilyExit(wife.transform, wifeEnd);
+        SonExitCompleted = CompleteFamilyExit(son, sonExitEnd);
+        DaughterExitCompleted = CompleteFamilyExit(daughter, daughterExitEnd);
+        MedicineCompletionCount = DialogueCompletionCount = WifeExitCompletionCount = StandCompletionCount = 1;
+        foreach (InteractableObject pickup in memory.GetComponentsInChildren<InteractableObject>(true))
+            if (pickup.IsPickup && pickup.CheckpointItem == tutorialBridge.Medicine)
+                pickup.gameObject.SetActive(false);
+        tutorialBridge.RestoreAfterMedicine();
+        if (conversationCamera != null) conversationCamera.Priority = 0;
+        seatedDirector.Stop();
+        player.GetComponent<PlayerMovement>().Teleport(standingSpawn.position, standingSpawn.rotation);
+        playerCamera.SynchronizeDirection(standingSpawn.rotation);
+        blackOverlay.alpha = 0;
+        stage = Page3Stage.WalkToCarTutorial;
+        vehicle.enabled = true;
+        missions.BeginMission("P3_Prepare");
+        Release();
+        return true;
     }
     public void AcceptArrival()
     {
@@ -160,15 +197,27 @@ public class Page3StoryController : MonoBehaviour
             SetSeatedSpeed(1d);
             seatedDirector.Evaluate();
             conversationCamera.Priority = 0;
+            StartCoroutine(DescribeMedicineUse(++medicineUseRevision));
         }
         // 약 복용 카메라는 기존 ItemUse Timeline의 Shot/Transform Track이 담당한다.
         // 잠금은 ItemUseController가 요청한 기존 Cutscene에 맡긴다.
         onMedicineUseStarted.Invoke();
         onMedicineAnimationRequested.Invoke();
     }
+    private IEnumerator DescribeMedicineUse(int revision)
+    {
+        // 시각 동작을 기다리는 동안에도 약의 완료·소비는 ItemUseController만 처리한다.
+        yield return new WaitForSecondsRealtime(.35f);
+        if (stage == Page3Stage.MedicineUsing && medicineUseRevision == revision)
+            yield return officialDialogue.Play(8, false, 3, 1, this, DialogueProgressMode.Auto,
+                autoReadDelayMultiplier: .5f);
+    }
+
     public void MedicineCancelled()
     {
         if (stage != Page3Stage.MedicineUsing) return;
+        medicineUseRevision++;
+        if (officialDialogue != null) officialDialogue.CancelOwned(this);
         medicineCamera.Priority = 0;
         stage = Page3Stage.MedicineTutorial;
         if (officialDialogue != null) { ResumeSeatedPose(); conversationCamera.Priority = 110; }
@@ -187,10 +236,6 @@ public class Page3StoryController : MonoBehaviour
     {
         yield return afterMedicineTimeline.Play();
         if (!officialDialogue.LastCompleted) { Fail("약 복용 후 대화 취소"); yield break; }
-        // 성공한 복용 이력을 기존 튜토리얼 UI가 처리한 뒤에 암전한다. 숨긴 UI 완료를 기다리는 교착을 막는다.
-        float deadline = Time.realtimeSinceStartup + 15f;
-        while (!tutorialBridge.MedicineTutorialCompleted && Time.realtimeSinceStartup < deadline) yield return null;
-        if (!tutorialBridge.MedicineTutorialCompleted) { Fail("약 튜토리얼 완료를 확인하지 못했습니다."); yield break; }
         yield return Blackout();
     }
     private IEnumerator Blackout()
@@ -205,9 +250,6 @@ public class Page3StoryController : MonoBehaviour
         ownsEffects = false;
         // 입력 잠금은 아내 퇴장과 일어서기 완료까지 유지한다. HUD만 대화에 넘긴다.
         gameplayUI.ReleaseHidden(this);
-        float deadline = Time.realtimeSinceStartup + 15;
-        while (!tutorialBridge.MedicineTutorialCompleted && Time.realtimeSinceStartup < deadline) yield return null;
-        if (!tutorialBridge.MedicineTutorialCompleted) { Fail("약 튜토리얼 완료를 확인하지 못했습니다."); yield break; }
         // 경로와 Walk/Idle은 Timeline이 소유한다. 도착 완료 후에만 기존 대화 Signal을 실행한다.
         if (wifeArrivalTimeline == null) { Fail("아내 등장 Timeline 참조 누락"); yield break; }
         yield return wifeArrivalTimeline.Play();
@@ -240,7 +282,8 @@ public class Page3StoryController : MonoBehaviour
         while (!wife.CanStartDialogue) yield return null;
         wife.StartDialogue();
         if (objective != null) objective.text = "Space / 좌클릭으로 아내와의 대화를 진행하세요.";
-        while (DialogueCompletionCount == 0) yield return null;
+        while (wife.IsDialogueInProgress) yield return null;
+        if (DialogueCompletionCount != 0) yield return familyNod.Play(seatedReactionAnimator, -24f);
     }
 
     public void WifeDialogueCompleted()
@@ -280,6 +323,7 @@ public class Page3StoryController : MonoBehaviour
         stage = Page3Stage.WalkToCarTutorial;
         vehicle.enabled = true;
         if (missions != null) missions.BeginMission("P3_Prepare");
+        UtopiaSaveSession.Commit(UtopiaCheckpoints.Page3Car, player, missions, 4);
     }
     private void ResumeSeatedPose()
     {
@@ -337,7 +381,7 @@ public class Page3StoryController : MonoBehaviour
         if (!WifeExitCompleted || !SonExitCompleted || !DaughterExitCompleted)
         { Fail("집 가족 퇴장이 완료되지 않아 차량 가족을 표시하지 않습니다."); yield break; }
         yield return vehicleDialogueTimeline.Play();
-        drivingDialogueCompleted = officialDialogue.LastCompleted;
+        drivingDialogueCompleted = vehicleDialogueTimeline.Completed;
         if (!drivingDialogueCompleted) Fail("차량 가족 대화 취소");
     }
     private void Block()
@@ -358,6 +402,7 @@ public class Page3StoryController : MonoBehaviour
         if (missions != null) missions.ReportSingle("P3_Drive");
         stage = Page3Stage.S10Accident;
         Block();
+        tutorialBridge.EndVehicleTutorial();
         if (objective != null) objective.enabled = false;
         onAccidentStarted.Invoke();
     }
@@ -376,8 +421,12 @@ public class Page3StoryController : MonoBehaviour
     }
     private IEnumerator CompletePage3()
     {
-        // 실제 Timeline 완료와 대본 완료를 분리해 마지막 발화를 씬 로딩으로 자르지 않는다.
-        if (officialDialogue != null) while (officialDialogue.IsBusy) yield return null;
+        // 충돌 뒤의 발화를 마친 다음 마지막 나레이션을 암전 위에서 읽는다.
+        if (officialDialogue != null)
+        {
+            yield return officialDialogue.Play(10, false, 4, 1, this, DialogueProgressMode.Auto);
+            if (!officialDialogue.LastCompleted) { Fail("사고 마지막 대화 취소"); yield break; }
+        }
         stage = Page3Stage.Completed;
         Page3CompletionCount++;
         onPage3Completed.Invoke();
@@ -402,8 +451,15 @@ public class Page3StoryController : MonoBehaviour
         Release();
         Debug.LogError("[Page3] " + reason, this);
     }
+    private void LateUpdate()
+    {
+        familyNod.Apply();
+    }
+
     private void OnDisable()
     {
+        familyNod.Clear();
+        if (officialDialogue != null) officialDialogue.CancelOwned(this);
         StopAllCoroutines();
         foreach (PageTimelineSequence timeline in new[] { sofaWakeTimeline, afterMedicineTimeline, blackoutTimeline, wifeArrivalTimeline, familyDialogueTimeline, wifeExitTimeline, vehicleDialogueTimeline })
             if (timeline != null) timeline.Cancel();

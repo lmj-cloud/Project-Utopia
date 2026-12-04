@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.AI;
@@ -73,6 +73,10 @@ public class Page2StoryController : MonoBehaviour
     [SerializeField] private Page2Stage stage = Page2Stage.Arrival;
     [SerializeField] private OfficialDialoguePlayer officialDialogue;
     [SerializeField] private TutorialManager combatTutorial;
+    [SerializeField] private Animator opponentStoryAnimator;
+    [SerializeField] private AudioSource boutStartBell;
+    private readonly StoryNod introNod = new StoryNod();
+    private bool opponentReleasedAfterWarning;
     public Page2Stage Stage { get { return stage; } }
     public UnityEvent OnPage2DefeatStarted { get { return onPage2DefeatStarted; } }
     public UnityEvent OnPage2FadeCompleted { get { return onPage2FadeCompleted; } }
@@ -107,6 +111,7 @@ public class Page2StoryController : MonoBehaviour
     private void OnEnable()
     {
         if (status != null) status.Died += PlayerDied;
+        if (glitchTimeline != null) glitchTimeline.DialogueCueFinished += GlitchWarningFinished;
         if (opponentHealth != null) opponentHealth.Damaged += KevinThresholdReached;
         if (intro != null) { intro.Completed += IntroCompleted; intro.Cancelled += IntroCancelled; }
         if (trauma != null) { trauma.Completed += TraumaCompleted; trauma.Cancelled += TraumaCancelled; }
@@ -120,6 +125,16 @@ public class Page2StoryController : MonoBehaviour
         float deadline = Time.realtimeSinceStartup + readinessTimeout;
         while (!ReferencesReady() && Time.realtimeSinceStartup < deadline) yield return null;
         if (!ReferencesReady()) { Fail("Player/Camera/NavMesh/S06 준비가 확인되지 않았습니다."); yield break; }
+        if (UtopiaSaveSession.IsRestoringCheckpoint(player, UtopiaCheckpoints.Page2Bout))
+        {
+            // 공통 로딩이 입력을 차단하는 동안 인벤토리 닫힘 프레임까지 끝내야 기존 MMA 진입 검사를 통과한다.
+            ReleaseGameplayLocks();
+            while (!player.CanControlPlayer && Time.realtimeSinceStartup < deadline) yield return null;
+        }
+        bool playIntro = true;
+        yield return UtopiaSaveSession.PreparePage(UtopiaCheckpoints.Page2Arrival, player, missions,
+            RestoreCheckpoint, value => playIntro = value);
+        if (!playIntro) yield break;
         if (Page1RingTransition.Active != null)
         {
             blackOverlay.alpha = 0;
@@ -145,6 +160,28 @@ public class Page2StoryController : MonoBehaviour
             (!opponent.gameObject.activeInHierarchy || opponentAgent.isOnNavMesh) && trauma != null && trauma.IsReady &&
             arrivalTimeline != null && introTimeline != null && glitchTimeline != null && defeatTimeline != null &&
             intro != null && intro.CanPlay() && screenEffects != null && screenEffects.IsReady && blackOverlay != null;
+    }
+
+    internal void SaveFamilyCheckpoint()
+    {
+        UtopiaSaveSession.Commit(UtopiaCheckpoints.Page2Family, player, missions, 0);
+    }
+
+    private bool RestoreCheckpoint(UtopiaSaveData record)
+    {
+        bool inRing = record.checkpoint == UtopiaCheckpoints.Page2Bout;
+        if ((!inRing && record.checkpoint != UtopiaCheckpoints.Page2Family) ||
+            arenaEntrance == null || !arenaEntrance.RestoreAfterFamily(inRing))
+            return false;
+        arrivalNotified = true;
+        blackOverlay.alpha = 0;
+        storyCamera.Priority = 0;
+        ReleaseGameplayLocks();
+        if (!inRing) return true;
+        BeginBout();
+        if (stage != Page2Stage.Combat) return false;
+        if (combatTutorial != null) combatTutorial.BeginTutorial();
+        return true;
     }
 
     public void ArrivalRevealed()
@@ -182,6 +219,15 @@ public class Page2StoryController : MonoBehaviour
         // 대사 시작은 Intro Signal이 담당한다. 여기서는 실제 완료만 확인한다.
         if (introTimeline == null) { Fail("Intro Timeline 연결 누락"); yield break; }
         if (!officialDialogue.LastCompleted) { Fail("경기 시작 대화 취소"); yield break; }
+        yield return introNod.Play(opponentStoryAnimator);
+        if (boutStartBell != null)
+        {
+            boutStartBell.Play();
+            yield return new WaitForSecondsRealtime(.20f);
+        }
+        // 상대의 인사 뒤 마지막 아나운서 멘트가 끝난 다음 기존 경기를 시작한다.
+        yield return officialDialogue.Play(4, true, 4, 1, this, DialogueProgressMode.Manual);
+        if (!officialDialogue.LastCompleted) { Fail("경기 시작 신호 대화 취소"); yield break; }
         yield return null;
         BeginBout();
         if (stage == Page2Stage.Combat && combatTutorial != null) combatTutorial.BeginTutorial();
@@ -194,6 +240,7 @@ public class Page2StoryController : MonoBehaviour
         if (!combatStarter.IsCombatActive || !opponent.IsTraining) { BlockGameplay(); Fail("기존 MMA 전투가 시작되지 않았습니다."); return; }
         SetStage(Page2Stage.Combat);
         if (missions != null) missions.BeginMission("P2_Bout");
+        UtopiaSaveSession.Commit(UtopiaCheckpoints.Page2Bout, player, missions, 1);
         // 구독 전에 임계값에 도달했더라도 현재 실제 체력으로 한 번 확인한다.
         KevinThresholdReached();
     }
@@ -205,13 +252,11 @@ public class Page2StoryController : MonoBehaviour
 
     public void KevinThresholdReached()
     {
-        // 튜토리얼 완료 여부는 스토리 임계값과 별개다. 실제 Kevin의 피해 이벤트와
-        // 기존 임계값 UnityEvent가 겹쳐도 먼저 바뀐 Stage가 중복 실행을 막는다.
+        // 피해 이벤트와 완료 이벤트가 겹쳐도 Stage가 중복 실행을 막는다.
         if (gameObject.scene.name != "Page2" || stage != Page2Stage.Combat ||
             opponent == null || !opponent.IsTraining || !opponent.IsStoryMode ||
             opponentHealth == null || opponent.GetComponent<EnemyHealth>() != opponentHealth ||
-            opponentHealth.IsDead || opponentHealth.MaxHealth <= 0f ||
-            opponentHealth.CurrentHealth > opponentHealth.MaxHealth * .25f || TraumaCount != 0) return;
+            opponentHealth.IsDead || opponentHealth.MaxHealth <= 0f || !opponent.IsAtStoryThreshold || TraumaCount != 0) return;
         if (missions != null) missions.ReportSingle("P2_Bout");
         SetStage(Page2Stage.TraumaSequence);
         TraumaCount++;
@@ -227,14 +272,41 @@ public class Page2StoryController : MonoBehaviour
 
     private void TraumaCompleted()
     {
-        if (stage != Page2Stage.TraumaSequence || trauma.CompletionCount != 1) return;
-        if (!melee.TryBeginScriptedMmaVictim(this)) { Fail("입력 잠금과 스토리 피격 소유권이 일치하지 않습니다."); return; }
+        if (stage == Page2Stage.TraumaSequence && trauma.CompletionCount == 1)
+            StartCoroutine(EnterGlitchAfterTraumaDialogue());
+    }
+
+    private IEnumerator EnterGlitchAfterTraumaDialogue()
+    {
+        while (officialDialogue != null && officialDialogue.IsBusy) yield return null;
+        if (stage != Page2Stage.TraumaSequence) yield break;
+        if (!melee.TryBeginScriptedMmaVictim(this))
+        {
+            Fail("입력 잠금과 스토리 피격 소유권이 일치하지 않습니다.");
+            yield break;
+        }
         SetStage(Page2Stage.GlitchStunned);
-        glitchTimeline.Begin(true);
         if (glitch != null) glitch.SetGlitch(false);
-        // 전투 소유권과 Kevin의 체력 하한을 유지한 채 실제 추적·타격만 다시 허용한다.
+        if (!glitchTimeline.Begin(true)) Fail("경기장 환각 Timeline 연결 실패");
+    }
+
+    private void GlitchWarningFinished(int cue, bool completed)
+    {
+        if (stage != Page2Stage.GlitchStunned || cue != 0 || opponentReleasedAfterWarning) return;
+        if (!completed)
+        {
+            StartCoroutine(RetryGlitchWarning(cue));
+            return;
+        }
+        // 이 Timeline이 소유한 마지막 경고가 정상 종료됐을 때만 실제 공격을 돌려준다.
+        opponentReleasedAfterWarning = true;
         opponent.ReleaseExecution(this, TraumaPauseRequest);
-        // Play(7)은 Glitch Timeline의 Signal로 연결한다.
+    }
+
+    private IEnumerator RetryGlitchWarning(int cue)
+    {
+        yield return null;
+        if (isActiveAndEnabled && stage == Page2Stage.GlitchStunned) glitchTimeline.RestartDialogueCue(cue);
     }
 
     private void TraumaCancelled()
@@ -367,8 +439,12 @@ public class Page2StoryController : MonoBehaviour
         // 다음 씬으로 넘기기 전에 완전 암전 아래에서 이 구간의 카메라·표시 소유권만 반환한다.
         if (traumaPerspective != null) traumaPerspective.Restore();
         onPage2FadeCompleted.Invoke();
-        // 패배가 빠르게 발생해도 이미 시작한 공식 발화를 다음 Scene 로딩으로 끊지 않는다.
-        if (officialDialogue != null) while (officialDialogue.IsBusy) yield return null;
+        if (officialDialogue != null && TraumaCount != 0)
+        {
+            // 실제 쓰러짐과 암전 뒤의 한 줄을 다 읽은 뒤에만 Page3로 인계한다.
+            yield return officialDialogue.Play(7, false, 4, 1, this, DialogueProgressMode.Auto, playAfterPlayerDeath: true);
+            if (!officialDialogue.LastCompleted) { Fail("경기 종료 대화 취소"); yield break; }
+        }
         SetStage(Page2Stage.Completed);
         CompletionCount++;
         if (story != null) story.SetFlag("Page2DefeatCompleted");
@@ -422,6 +498,7 @@ public class Page2StoryController : MonoBehaviour
 
     private void LateUpdate()
     {
+        introNod.Apply();
         BlendDefeatPose();
         if (kevinHealthBar == null || kevinHealthAnchor == null || healthCamera == null) return;
         Vector3 viewport = healthCamera.WorldToViewportPoint(kevinHealthAnchor.position);
@@ -437,6 +514,12 @@ public class Page2StoryController : MonoBehaviour
 
     private void OnDisable()
     {
+        introNod.Clear();
+        if (glitchTimeline != null) glitchTimeline.DialogueCueFinished -= GlitchWarningFinished;
+        if (officialDialogue != null)
+        {
+            officialDialogue.CancelOwned(this);
+        }
         if (traumaPerspective != null) traumaPerspective.Restore();
         defeatPose = null;
         if (status != null) status.Died -= PlayerDied;

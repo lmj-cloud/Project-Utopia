@@ -29,6 +29,8 @@ public class Page3S07Adapter : MonoBehaviour
     [SerializeField] private CanvasGroup blackOverlay;
     [Header("암전 중 현실 / 회상 복장 전환")]
     [SerializeField] private Renderer[] memoryUniformGear = new Renderer[0];
+    [SerializeField] private Renderer[] homeAppearance = new Renderer[0];
+    [SerializeField] private Renderer[] memoryAppearance = new Renderer[0];
     [SerializeField] private Renderer casualShirt;
     [SerializeField] private Material casualShirtMaterial;
     [SerializeField] private Material militaryShirtMaterial;
@@ -215,6 +217,19 @@ public class Page3S07Adapter : MonoBehaviour
     // 기존 완전 암전 Signal에서만 메시 표시와 상의 재질을 바꾼다. 뼈대와 장비 슬롯은 유지한다.
     private void SetMemoryUniform(bool isMemory)
     {
+        // 카메라가 Renderer를 다시 켜도 현재 장면의 복장만 표시되도록 오브젝트를 전환한다.
+        foreach (Renderer part in homeAppearance)
+        {
+            if (part != null) part.gameObject.SetActive(!isMemory);
+        }
+        foreach (Renderer part in memoryAppearance)
+        {
+            if (part != null)
+            {
+                part.gameObject.SetActive(isMemory);
+                part.enabled = isMemory;
+            }
+        }
         foreach (Renderer gear in memoryUniformGear)
         {
             if (gear != null)

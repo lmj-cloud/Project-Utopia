@@ -17,6 +17,7 @@ public class AffinityPanelUI : MonoBehaviour
     }
 
     [SerializeField] private AffinityDataStore dataStore;
+    [SerializeField] private CommonUiAudio commonAudio;
     [SerializeField] private GameObject characterListPage;
     [SerializeField] private GameObject characterDetailPage;
     [SerializeField] private Button utopiaButton;
@@ -72,7 +73,7 @@ public class AffinityPanelUI : MonoBehaviour
         }
         // 페이지를 다시 열어도 데이터는 유지하고 화면만 기본 목록으로 되돌린다.
         selectedCharacterId = null;
-        ShowUtopia();
+        ShowGroup(AffinityGroup.Utopia);
     }
 
     private void OnDisable()
@@ -86,8 +87,15 @@ public class AffinityPanelUI : MonoBehaviour
         selectedCharacterId = null;
     }
 
-    public void ShowUtopia() { ShowGroup(AffinityGroup.Utopia); }
-    public void ShowDystopia() { ShowGroup(AffinityGroup.Dystopia); }
+    public void ShowUtopia() { SelectGroup(AffinityGroup.Utopia); }
+    public void ShowDystopia() { SelectGroup(AffinityGroup.Dystopia); }
+
+    private void SelectGroup(AffinityGroup group)
+    {
+        bool hasChanged = CanSelectCards && currentGroup != group;
+        ShowGroup(group);
+        if (hasChanged && commonAudio != null) commonAudio.Play(CommonUiCue.Confirm);
+    }
 
     private void ShowGroup(AffinityGroup group)
     {
@@ -144,13 +152,19 @@ public class AffinityPanelUI : MonoBehaviour
                 break;
             }
         }
-        ShowCharacter(characterId, source);
+        OpenCharacter(characterId, source, false);
     }
 
     /// <summary>클릭한 카드의 현재 화면 영역을 먼저 복사한다. 전환 중 다른 선택은 받지 않는다.</summary>
     public void ShowCharacter(string characterId, RectTransform source)
     {
+        OpenCharacter(characterId, source, true);
+    }
+
+    private void OpenCharacter(string characterId, RectTransform source, bool playCue)
+    {
         if (isTransitioning || !isActiveAndEnabled || dataStore == null || !dataStore.IsUnlocked(characterId)) return;
+        bool canPlay = playCue && CanSelectCards && characterDetailPage != null && !characterDetailPage.activeSelf;
         selectedCharacterId = characterId;
         if (listScroll != null)
         {
@@ -163,6 +177,7 @@ public class AffinityPanelUI : MonoBehaviour
             // 외부 API로 보이지 않는 인물을 지정했거나 필수 참조가 없으면 임시 UI를 남기지 않는다.
             if (characterListPage != null) characterListPage.SetActive(false);
             if (characterDetailPage != null) characterDetailPage.SetActive(true);
+            if (canPlay && commonAudio != null) commonAudio.Play(CommonUiCue.Open);
             return;
         }
         Vector2 position, size;
@@ -170,6 +185,7 @@ public class AffinityPanelUI : MonoBehaviour
         isTransitioning = true;
         transitionRevision++;
         transitionRoutine = StartCoroutine(PlayCharacterTransition(characterId, position, size, transitionRevision));
+        if (canPlay && commonAudio != null) commonAudio.Play(CommonUiCue.Open);
     }
 
     private bool HasTransitionSetup()
@@ -304,6 +320,7 @@ public class AffinityPanelUI : MonoBehaviour
 
     public void CloseCharacter()
     {
+        bool wasOpen = characterDetailPage != null && characterDetailPage.activeInHierarchy;
         CancelTransition();
         if (characterDetailPage != null) characterDetailPage.SetActive(false);
         if (characterListPage != null) characterListPage.SetActive(true);
@@ -314,6 +331,7 @@ public class AffinityPanelUI : MonoBehaviour
             listScroll.StopMovement();
             listScroll.verticalNormalizedPosition = savedScrollPosition;
         }
+        if (wasOpen && commonAudio != null) commonAudio.Play(CommonUiCue.Cancel);
     }
 
     private void HandleRecordChanged(string characterId)

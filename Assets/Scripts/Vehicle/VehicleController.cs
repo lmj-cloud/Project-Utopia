@@ -163,8 +163,9 @@ public class VehicleController : MonoBehaviour
         if (Mouse.current != null)
         {
             Vector2 delta = Mouse.current.delta.ReadValue();
-            lookYaw = Mathf.Clamp(lookYaw + delta.x * mouseSensitivity, -maxLookYaw, maxLookYaw);
-            lookPitch = Mathf.Clamp(lookPitch - delta.y * mouseSensitivity, -maxLookPitch, maxLookPitch);
+            float sensitivity = mouseSensitivity * UtopiaUserSettings.MouseSensitivity;
+            lookYaw = Mathf.Clamp(lookYaw + delta.x * sensitivity, -maxLookYaw, maxLookYaw);
+            lookPitch = Mathf.Clamp(lookPitch - delta.y * sensitivity, -maxLookPitch, maxLookPitch);
         }
     }
 

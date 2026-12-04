@@ -10,6 +10,10 @@ public sealed class Page4FirearmAimPose : MonoBehaviour
     [SerializeField] private Transform rifleSupportGrip;
 
     private const float BlendSeconds = .18f;
+    private static readonly int PistolAimState = Animator.StringToHash("UpperLayer.PistolAim");
+    private static readonly int PistolCrouchAimState = Animator.StringToHash("UpperLayer.PistolCrouchAim");
+    private Animator animator;
+    private int weaponLayer;
     private Joint spine;
     private Joint chest;
     private Joint upperChest;
@@ -25,7 +29,7 @@ public sealed class Page4FirearmAimPose : MonoBehaviour
 
     private void Awake()
     {
-        Animator animator = GetComponent<Animator>();
+        animator = GetComponent<Animator>();
         if (animator == null || !animator.isHuman || bindPoseMesh == null || bindPoseMesh.sharedMesh == null ||
             rifleSupportGrip == null)
         {
@@ -33,6 +37,7 @@ public sealed class Page4FirearmAimPose : MonoBehaviour
             return;
         }
 
+        weaponLayer = animator.GetLayerIndex("UpperLayer");
         Transform[] bones = bindPoseMesh.bones;
         Matrix4x4[] bindPoses = bindPoseMesh.sharedMesh.bindposes;
         // 메시 기준 정면, 위쪽을 각 뼈의 바인드 공간으로 옮긴다.
@@ -67,7 +72,7 @@ public sealed class Page4FirearmAimPose : MonoBehaviour
         return Mathf.Min(Mathf.SmoothStep(0f, 1f, blend), aimWeight);
     }
 
-    internal void Apply(Vector3 viewForward, WeaponName weapon, float weight, bool followSupportGrip)
+    internal void Apply(Vector3 viewForward, WeaponName weapon, float weight, bool followSupportGrip, Transform pistolMuzzle)
     {
         bool isRifle = weapon == WeaponName.AssaultRifle;
         Vector3 animatedLeftShoulder = leftArm.Root.position;
@@ -82,6 +87,21 @@ public sealed class Page4FirearmAimPose : MonoBehaviour
             leftRotation = Quaternion.Slerp(leftRotation, rifleSupportGrip.rotation, weight);
         }
         Vector3 gripOffset = leftGrip - rightWrist;
+        Vector3 muzzlePosition = Vector3.zero;
+        Vector3 boreAxis = Vector3.forward;
+        float pistolRoll = 0f;
+        if (pistolMuzzle != null)
+        {
+            muzzlePosition = pistolMuzzle.position;
+            boreAxis = pistolMuzzle.forward;
+            Vector3 vertical = Vector3.ProjectOnPlane(Vector3.up, boreAxis);
+            if (vertical.sqrMagnitude > .0001f)
+            {
+                // Page4 권총은 총구 소켓의 위쪽 축과 슬라이드 윗면의 법선이 일치한다.
+                float roll = Vector3.SignedAngle(vertical, pistolMuzzle.up, boreAxis);
+                pistolRoll = -roll * Mathf.Min(weight, GetPistolAimWeight());
+            }
+        }
 
         AlignTorso(viewForward, weight);
         AlignShoulders(viewForward, isRifle, weight);
@@ -95,8 +115,48 @@ public sealed class Page4FirearmAimPose : MonoBehaviour
             gripTarget = leftArm.LimitReach(gripTarget + gripOffset) - gripOffset;
             gripTarget = rightArm.LimitReach(gripTarget);
         }
+        if (Mathf.Abs(pistolRoll) > .01f)
+        {
+            Vector3 pivot = muzzlePosition + (gripTarget - rightWrist);
+            // 총열 축을 중심으로 두 손을 함께 옮긴다. 팔의 남은 가동 범위 안에서만 기울기를 편다.
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                Quaternion level = Quaternion.AngleAxis(pistolRoll, boreAxis);
+                Vector3 target = pivot + level * (gripTarget - pivot);
+                Vector3 offset = level * gripOffset;
+                Vector3 leftTarget = target + offset;
+                if ((rightArm.LimitReach(target) - target).sqrMagnitude <= .000001f &&
+                    (leftArm.LimitReach(leftTarget) - leftTarget).sqrMagnitude <= .000001f)
+                {
+                    gripTarget = target;
+                    gripOffset = offset;
+                    rightRotation = level * rightRotation;
+                    leftRotation = level * leftRotation;
+                    break;
+                }
+                pistolRoll *= .5f;
+            }
+        }
         rightArm.Match(gripTarget, rightRotation);
         leftArm.Match(rightArm.Hand.position + gripOffset, leftRotation);
+    }
+
+    private float GetPistolAimWeight()
+    {
+        if (weaponLayer < 0) return 0f;
+        float current = IsPistolAim(animator.GetCurrentAnimatorStateInfo(weaponLayer)) ? 1f : 0f;
+        if (animator.IsInTransition(weaponLayer))
+        {
+            float next = IsPistolAim(animator.GetNextAnimatorStateInfo(weaponLayer)) ? 1f : 0f;
+            float progress = Mathf.Clamp01(animator.GetAnimatorTransitionInfo(weaponLayer).normalizedTime);
+            current = Mathf.Lerp(current, next, progress);
+        }
+        return current * animator.GetLayerWeight(weaponLayer);
+    }
+
+    private static bool IsPistolAim(AnimatorStateInfo state)
+    {
+        return state.fullPathHash == PistolAimState || state.fullPathHash == PistolCrouchAimState;
     }
 
     private void AlignTorso(Vector3 viewForward, float weight)

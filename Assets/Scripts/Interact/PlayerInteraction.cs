@@ -22,8 +22,25 @@ public class PlayerInteraction : MonoBehaviour
     private NPCDialogue currentNpcTarget;
     private bool interactionEnabled = true;
     private int interactionBlockedFrame = -1;
+    private Transform acceptedTarget;
+    private int acceptedFrame = -1;
+
+    public event System.Action InteractionAccepted;
+
+    public bool WasAcceptedThisFrame(Transform target)
+    {
+        return target != null && acceptedTarget == target && acceptedFrame == Time.frameCount;
+    }
 
     public HighlightableObject CurrentTarget => currentTarget;
+
+    internal bool IsObjectInReach(Collider target)
+    {
+        if (target == null) return false;
+        Vector3 origin = transform.position + Vector3.up;
+        return (target.ClosestPoint(origin) - origin).sqrMagnitude <= selectionDistance * selectionDistance;
+    }
+
     public Transform SelectedTarget
     {
         get
@@ -57,7 +74,8 @@ public class PlayerInteraction : MonoBehaviour
         RefreshTargets();
         if (currentNpcTarget != null)
         {
-            currentNpcTarget.StartDialogue();
+            NPCDialogue npc = currentNpcTarget;
+            if (npc.TryStartDialogue()) AcceptTarget(npc.transform);
             return;
         }
         if (currentTarget == null) return;
@@ -66,13 +84,23 @@ public class PlayerInteraction : MonoBehaviour
         VehicleController vehicle = currentTarget.GetComponent<VehicleController>();
         if (vehicle != null)
         {
-            vehicle.TryEnter(GetComponent<PlayerController>());
-            RefreshTargets();
+            if (vehicle.TryEnter(GetComponent<PlayerController>())) AcceptTarget(vehicle.transform);
+            else RefreshTargets();
             return;
         }
         InteractableObject interactable = currentTarget.GetComponent<InteractableObject>();
-        if (interactable != null) interactable.TryInteract(inventory, dialogueUI, story);
-        RefreshTargets();
+        if (interactable != null && interactable.TryInteract(inventory, dialogueUI, story) &&
+            interactable.HasAcceptedInteraction)
+            AcceptTarget(interactable.transform);
+        else RefreshTargets();
+    }
+
+    private void AcceptTarget(Transform target)
+    {
+        acceptedTarget = target;
+        acceptedFrame = Time.frameCount;
+        SuppressInteractionForCurrentFrame();
+        InteractionAccepted?.Invoke();
     }
 
     /// <summary>

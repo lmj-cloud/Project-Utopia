@@ -63,6 +63,7 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private DialogueUI dialogueUI;
     [SerializeField] private InventoryUI inventoryUI;
     [SerializeField] private StoryProgress storyProgress;
+    internal StoryProgress CheckpointStory => storyProgress;
     [SerializeField] private GameplayUI gameplayUI;
     [SerializeField] private Page3MedicineNotice medicineNotice;
 
@@ -324,6 +325,7 @@ public class PlayerController : MonoBehaviour
     /// </summary>
     private void Update()
     {
+        if (UtopiaSaveSession.HidesPlayerInput(this)) return;
         mmaCombatStance = false;
         Keyboard keyboard = Keyboard.current;
         Mouse mouse = Mouse.current;
@@ -350,7 +352,8 @@ public class PlayerController : MonoBehaviour
         if (playerStatus == null || playerStatus.IsDead)
         {
             if (inventoryUI != null) inventoryUI.Close();
-            if (dialogueUI != null) dialogueUI.CancelDialogue();
+            // 패배 뒤 자동으로 읽는 나레이션만 남기고 상호작용 대화는 기존대로 취소한다.
+            if (dialogueUI != null && !dialogueUI.CanContinueAfterPlayerDeath) dialogueUI.CancelDialogue();
             BlockControl();
             return;
         }
@@ -386,7 +389,7 @@ public class PlayerController : MonoBehaviour
         {
             BlockControl();
             if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
-                inventoryUI.Close();
+                inventoryUI.CloseFromInput();
             else if (keyboard != null && keyboard.tabKey.wasPressedThisFrame)
                 inventoryUI.Toggle();
             return;
@@ -535,9 +538,13 @@ public class PlayerController : MonoBehaviour
         if (quickSlotWheel != null && quickSlotWheel.IsOpen)
         {
             if (!CanKeepQuickSlotOpen(quickSlotWheel) || keyboard == null || mouse == null ||
-                quickSlotKey == Key.None || keyboard.escapeKey.wasPressedThisFrame)
+                quickSlotKey == Key.None)
             {
                 quickSlotWheel.Cancel();
+            }
+            else if (keyboard.escapeKey.wasPressedThisFrame)
+            {
+                quickSlotWheel.CancelFromInput();
             }
             else if (keyboard.tabKey.wasPressedThisFrame)
             {
@@ -586,6 +593,7 @@ public class PlayerController : MonoBehaviour
     /// </summary>
     private void UpdateSpeed(Vector2 input)
     {
+        if (playerMovement.IsMmaMovementLocked) return;
         playerMovement.TargetSpeed = playerStatus.WalkSpeed;
         if (CharacterAimActive || IsMmaCombatStance || IsKnifeCombatStance)
         {

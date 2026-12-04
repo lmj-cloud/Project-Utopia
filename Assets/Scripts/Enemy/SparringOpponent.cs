@@ -2,6 +2,8 @@
 using UnityEngine;
 using UnityEngine.AI;
 
+internal enum BoxingPunch { Jab, Hook, Uppercut }
+
 /// <summary>
 /// 기존 NavMesh 대련 상대의 추적, 좌우 펀치와 확률 방어를 관리한다.
 /// 체력 계산은 EnemyHealth, 시각 표현은 EnemyAnimatorController가 담당한다.
@@ -34,6 +36,9 @@ public class SparringOpponent : MonoBehaviour
     [SerializeField, Min(0f)] private float jabCrossWeight = 35f;
     [SerializeField, Min(0f)] private float threePunchWeight = 20f;
     [SerializeField, Min(0f)] private float comboGap = .08f;
+    [Tooltip("유효타의 잽·훅·어퍼컷 밀림 거리 (m)")]
+    [SerializeField] private Vector3 boxingHitPushDistances;
+    [SerializeField, Min(0f)] private float boxingHitPushDuration = .145f;
 
     [Header("방어 설정: 기본 수치는 임시 시험값")]
     [SerializeField] private bool enableGuard = true;
@@ -55,6 +60,7 @@ public class SparringOpponent : MonoBehaviour
     private int thresholdLifeVersion = -1;
     public bool IsStoryMode { get { return storyMode; } }
     public bool HasReachedStoryThreshold { get { return health != null && thresholdLifeVersion == health.LifeVersion; } }
+    internal bool IsAtStoryThreshold => health != null && health.CurrentHealth <= health.MaxHealth * Mathf.Clamp01(storyThresholdRatio);
 
     private float grabbedUntil;
     private float nextPathRequest;
@@ -67,11 +73,16 @@ public class SparringOpponent : MonoBehaviour
     private float guardEndTime;
     private float nextGuardTime;
     private float nextGuardDecisionTime;
+    private int lastGuardRollFrame = -1;
+    private int lastReactiveAttack = -1;
+    private float hurtUntil;
+    private Vector3 pendingHitPush;
+    private float appliedHitPushTime;
     private Object executionOwner;
     private int executionId;
     // 중단된 공격의 이벤트는 다음 공격에 피해를 줄 수 없다.
     private int attackRequestId;
-    private bool isRightPunch;
+    private BoxingPunch currentPunch;
     private bool hasConsumedHit;
     private bool hasFinishedAnimation;
     private EnemyHealth subscribedHealth;
@@ -82,7 +93,7 @@ public class SparringOpponent : MonoBehaviour
     public bool IsAttacking { get { return isAttacking; } }
     public bool IsGuarding { get; private set; }
     public int AttackRequestId { get { return attackRequestId; } }
-    public bool IsRightPunch { get { return isRightPunch; } }
+    public bool IsRightPunch { get { return currentPunch == BoxingPunch.Hook; } }
     public ActionTimingMode AttackTiming { get { return attackTiming; } }
     // 이전 외부 호출의 호환용이다. 실제 방어는 방향을 검사하는 CanBlockAttack을 사용한다.
     public float GuardDamageMultiplier { get { return 0f; } }
@@ -157,6 +168,13 @@ public class SparringOpponent : MonoBehaviour
             ownsAgentRotation = true;
         }
         nextGuardDecisionTime = Time.time;
+        if (useBoxingCombinations)
+        {
+            nextGuardTime = Time.time;
+            nextAttack = Time.time;
+            hurtUntil = 0f;
+            lastGuardRollFrame = lastReactiveAttack = -1;
+        }
         if (enemyAnimator != null) enemyAnimator.SetTraining(true);
     }
 
@@ -166,6 +184,7 @@ public class SparringOpponent : MonoBehaviour
         if (player != null) player.ClearMmaFeedback();
         if (mmaAudioSource != null) mmaAudioSource.Stop();
         training = false;
+        pendingHitPush = Vector3.zero;
         if (ownsAgentRotation && agent != null) agent.updateRotation = previousAgentRotation;
         ownsAgentRotation = false;
         if (health != null) health.ReleaseDefeatProtection(this);
@@ -219,6 +238,7 @@ public class SparringOpponent : MonoBehaviour
             CancelAttack();
             EndGuard();
             StopMoving();
+            pendingHitPush = Vector3.zero;
             return;
         }
         UpdateCombatFacing();
@@ -228,14 +248,24 @@ public class SparringOpponent : MonoBehaviour
             StopMoving();
             return;
         }
-        // 확률 판정 횟수가 프레임 수에 비례하지 않도록 다음 결정 시점을 별도로 기록한다.
-        if (Time.time >= nextGuardDecisionTime)
+        if (useBoxingCombinations && (pendingHitPush != Vector3.zero || IsRecoveringFromHit()))
         {
-            nextGuardDecisionTime = Time.time + Mathf.Max(0.1f, guardCooldown);
-            if (CanStartGuard() && Roll(normalGuardChance)) BeginGuard();
+            StopMoving();
+            UpdateBoxingHitPush();
+            return;
+        }
+        float distance = Vector3.Distance(transform.position, player.transform.position);
+        // 확률 판정 횟수가 프레임 수에 비례하지 않도록 다음 결정 시점을 별도로 기록한다.
+        if (Time.time >= nextGuardDecisionTime && (!useBoxingCombinations ||
+            distance <= attackDistance && Time.time >= nextAttack && IsSourceInFront(player.transform.position)))
+        {
+            if (!useBoxingCombinations || CanStartGuard() && lastGuardRollFrame != Time.frameCount)
+            {
+                nextGuardDecisionTime = Time.time + Mathf.Max(0.1f, guardCooldown);
+                if (CanStartGuard()) RollGuard(normalGuardChance);
+            }
         }
         if (IsGuarding) { StopMoving(); return; }
-        float distance = Vector3.Distance(transform.position, player.transform.position);
         if (distance > attackDistance)
         {
             agent.isStopped = false;
@@ -273,12 +303,12 @@ public class SparringOpponent : MonoBehaviour
             Vector3.Distance(transform.position, player.transform.position) > attackDistance) return false;
         bool combo = useBoxingCombinations && attackTiming == ActionTimingMode.AnimationEvent;
         int punches = combo ? ChoosePunchCount() : 1;
-        bool right = !combo && Random.value >= 0.5f;
+        BoxingPunch firstPunch = !combo && Random.value >= 0.5f ? BoxingPunch.Hook : BoxingPunch.Jab;
         if (attackTiming == ActionTimingMode.AnimationEvent &&
-            (enemyAnimator == null || !enemyAnimator.CanPlayPunch(right))) return false;
+            (enemyAnimator == null || !enemyAnimator.CanPlayPunch(firstPunch))) return false;
         attackRequestId++;
         int id = attackRequestId;
-        isRightPunch = right;
+        currentPunch = firstPunch;
         isAttacking = true;
         hasConsumedHit = false;
         hasFinishedAnimation = false;
@@ -290,12 +320,12 @@ public class SparringOpponent : MonoBehaviour
             enemyAnimator.SetAttacking(true);
             if (attackTiming == ActionTimingMode.Timer)
             {
-                enemyAnimator.BindAttackRequest(this, id, right);
-                if (right) enemyAnimator.PlayPunchRight();
+                enemyAnimator.BindAttackRequest(this, id, firstPunch);
+                if (IsRightPunch) enemyAnimator.PlayPunchRight();
                 else enemyAnimator.PlayPunchLeft();
             }
         }
-        attack = StartCoroutine(Attack(id, right, punches));
+        attack = StartCoroutine(Attack(id, punches));
         return true;
     }
 
@@ -308,49 +338,46 @@ public class SparringOpponent : MonoBehaviour
         return roll < jabWeight ? 1 : roll < jabWeight + jabCrossWeight ? 2 : 3;
     }
 
-    private IEnumerator Attack(int id, bool right, int punches)
+    private IEnumerator Attack(int id, int punches)
     {
         yield return null;
-        if (!OwnsAttack(id, right)) yield break;
+        if (!OwnsAttack(id, IsRightPunch)) yield break;
+        // 기존 예고 시간과 동일한 요청을 유지한 채, 각 타격 이벤트만 새 번호로 받는다.
+        yield return new WaitForSeconds(telegraphDuration);
+        if (!OwnsAttack(id, IsRightPunch)) yield break;
         if (attackTiming == ActionTimingMode.Timer)
         {
-            yield return new WaitForSeconds(telegraphDuration);
-            if (!OwnsAttack(id, right)) yield break;
-            ResolveHit(id, right);
+            ResolveHit(id, IsRightPunch);
         }
         else
         {
-            // 이벤트 판정도 기존 예고 시간을 지킨 뒤 실제 펀치를 시작한다.
-            yield return new WaitForSeconds(telegraphDuration);
-            if (!OwnsAttack(id, right)) yield break;
             for (int punch = 0; punch < punches; punch++)
             {
-                if (enemyAnimator == null || !enemyAnimator.CanPlayPunch(right))
+                if (enemyAnimator == null || !enemyAnimator.CanPlayPunch(currentPunch))
                 {
                     CancelAttack();
                     yield break;
                 }
 
-                enemyAnimator.BindAttackRequest(this, id, right);
-                if (punch > 0) enemyAnimator.PlayFollowupPunch(right);
-                else if (right) enemyAnimator.PlayPunchRight();
+                enemyAnimator.BindAttackRequest(this, id, currentPunch);
+                if (punch > 0) enemyAnimator.PlayFollowupPunch(currentPunch);
+                else if (IsRightPunch) enemyAnimator.PlayPunchRight();
                 else enemyAnimator.PlayPunchLeft();
-                player.PlayMmaSwing(right, mmaAudioSource);
+                player.PlayMmaSwing(IsRightPunch, mmaAudioSource);
 
                 float deadline = Time.unscaledTime + Mathf.Max(0.1f, animationEventTimeout);
-                while (OwnsAttack(id, right) && !hasFinishedAnimation && Time.unscaledTime < deadline) yield return null;
-                if (!OwnsAttack(id, right)) yield break;
+                while (OwnsAttack(id, IsRightPunch) && !hasFinishedAnimation && Time.unscaledTime < deadline) yield return null;
+                if (!OwnsAttack(id, IsRightPunch)) yield break;
                 if (!hasFinishedAnimation) { CancelAttack(); yield break; }
                 if (punch + 1 == punches) break;
 
                 yield return new WaitForSeconds(comboGap);
-                if (!OwnsAttack(id, right)) yield break;
+                if (!OwnsAttack(id, IsRightPunch)) yield break;
                 if (Vector3.Distance(transform.position, player.transform.position) > attackDistance) break;
 
                 enemyAnimator.ClearAttackRequest(id);
                 id = ++attackRequestId;
-                right = !right;
-                isRightPunch = right;
+                currentPunch = punch == 0 ? BoxingPunch.Hook : BoxingPunch.Uppercut;
                 hasConsumedHit = false;
                 hasFinishedAnimation = false;
             }
@@ -358,7 +385,7 @@ public class SparringOpponent : MonoBehaviour
         if (punches > 1) nextAttack = Mathf.Max(nextAttack, Time.time + recoveryDuration);
         // 회복 구간이 끝날 때까지 isAttacking을 유지하여 중간 방어 진입을 막는다.
         yield return new WaitForSeconds(recoveryDuration);
-        if (!OwnsAttack(id, right)) yield break;
+        if (!OwnsAttack(id, IsRightPunch)) yield break;
         attack = null;
         isAttacking = false;
         if (enemyAnimator != null)
@@ -371,7 +398,7 @@ public class SparringOpponent : MonoBehaviour
     /// <summary>현재 공격 토큰·손 구분과 행동 가능 상태를 함께 확인한다.</summary>
     public bool OwnsAttack(int id, bool right)
     {
-        return CanAct && isAttacking && id == attackRequestId && right == isRightPunch;
+        return CanAct && isAttacking && id == attackRequestId && right == IsRightPunch;
     }
 
     /// <summary>이벤트 모드에서만 타격 알림을 받는다. Timer 모드의 Clip 이벤트는 무시한다.</summary>
@@ -401,7 +428,8 @@ public class SparringOpponent : MonoBehaviour
         {
             if (!hit.transform.IsChildOf(transform) && !hit.transform.IsChildOf(player.transform)) return false;
         }
-        CombatHitResult result = player.ReceiveAttackResult(damage, transform.position);
+        float pushDistance = useBoxingCombinations ? boxingHitPushDistances[(int)currentPunch] : 0f;
+        CombatHitResult result = player.ReceiveAttackResult(damage, transform.position, pushDistance, boxingHitPushDuration);
         if (result == CombatHitResult.UnblockedHit || result == CombatHitResult.Blocked)
         {
             Collider targetCollider = player.GetComponent<Collider>();
@@ -416,17 +444,34 @@ public class SparringOpponent : MonoBehaviour
     /// <summary>실제로 시작한 플레이어 공격 중 가까운 전방 공격에만 반응 방어 확률을 적용한다.</summary>
     public void OnPlayerAttackStarted(Vector3 attackSourcePosition)
     {
+        OnPlayerAttackStarted(attackSourcePosition, player != null ? player.RequestId : -1);
+    }
+
+    internal void OnPlayerAttackStarted(Vector3 attackSourcePosition, int playerRequest)
+    {
+        if (useBoxingCombinations)
+        {
+            if (playerRequest == lastReactiveAttack) return;
+            lastReactiveAttack = playerRequest;
+        }
         if (!CanStartGuard() || !IsSourceInFront(attackSourcePosition)) return;
         Vector3 delta = attackSourcePosition - transform.position;
         delta.y = 0f;
         if (delta.sqrMagnitude > attackDistance * attackDistance) return;
-        if (Roll(reactiveGuardChance)) BeginGuard();
+        RollGuard(reactiveGuardChance);
     }
 
     /// <summary>수평 기준 전방 방어 각도를 실제 공격 발생 위치와 비교한다.</summary>
     public bool CanBlockAttack(Vector3 sourcePosition)
     {
         return enableGuard && CanAct && IsGuarding && !isAttacking && Time.time < guardEndTime && IsSourceInFront(sourcePosition);
+    }
+
+    internal bool TryBlockAttack(Vector3 sourcePosition)
+    {
+        if (!CanBlockAttack(sourcePosition)) return false;
+        if (useBoxingCombinations && enemyAnimator != null) enemyAnimator.PlayGuardHit();
+        return true;
     }
 
     /// <summary>공격 높이는 제외하고 적 정면을 기준으로 전체 방어 각도의 절반씩 비교한다.</summary>
@@ -442,7 +487,20 @@ public class SparringOpponent : MonoBehaviour
     /// <summary>공격 준비·타격·회복, 잡기·처형과 쿨다운 중의 방어 진입을 거부한다.</summary>
     private bool CanStartGuard()
     {
-        return enableGuard && CanAct && !isAttacking && attack == null && !IsGuarding && Time.time >= nextGuardTime && guardDuration > 0f;
+        return enableGuard && CanAct && !isAttacking && attack == null && !IsGuarding && Time.time >= nextGuardTime &&
+            guardDuration > 0f && (!useBoxingCombinations || !IsRecoveringFromHit());
+    }
+
+    private bool IsRecoveringFromHit()
+    {
+        return Time.time < hurtUntil || enemyAnimator != null && enemyAnimator.IsReactingToHit();
+    }
+
+    private void RollGuard(float chance)
+    {
+        if (useBoxingCombinations && lastGuardRollFrame == Time.frameCount) return;
+        lastGuardRollFrame = Time.frameCount;
+        if (Roll(chance)) BeginGuard();
     }
 
     /// <summary>0과 1을 정확한 불가능·확정 값으로 처리하고 그 사이 값만 확률 추첨한다.</summary>
@@ -480,15 +538,57 @@ public class SparringOpponent : MonoBehaviour
         CancelAttack();
         EndGuard();
         nextAttack = Time.time + recoveryDuration;
+        if (useBoxingCombinations) hurtUntil = nextAttack;
         if (health.IsDead) EndTraining();
-        else if (enemyAnimator != null) enemyAnimator.PlayHit();
+        else
+        {
+            if (enemyAnimator != null) enemyAnimator.PlayHit();
+            QueueBoxingHitPush();
+        }
         // 생명주기당 한 번만 알린다. 실제 컷신이나 플레이어 사망은 여기서 실행하지 않는다.
-        if (storyMode && training && !health.IsDead && !HasReachedStoryThreshold &&
-            health.CurrentHealth <= health.MaxHealth * Mathf.Clamp01(storyThresholdRatio))
+        if (storyMode && training && !health.IsDead && !HasReachedStoryThreshold && IsAtStoryThreshold)
         {
             thresholdLifeVersion = health.LifeVersion;
             onStoryThresholdReached.Invoke();
         }
+    }
+
+    private void QueueBoxingHitPush()
+    {
+        if (!useBoxingCombinations || !CanAct || boxingHitPushDuration <= 0f ||
+            health.LastDamageKind != PlayerEquipmentKind.Gloves || health.LastDamageSource != playerController ||
+            !playerController.TryGetComponent(out PlayerCombatActions source)) return;
+        int stage = source.ActiveBoxingStage;
+        if (stage <= 0) return;
+        Vector3 away = transform.position - playerController.transform.position;
+        away.y = 0f;
+        pendingHitPush = away.normalized * boxingHitPushDistances[stage - 1];
+        appliedHitPushTime = 0f;
+    }
+
+    private void UpdateBoxingHitPush()
+    {
+        if (pendingHitPush == Vector3.zero || boxingHitPushDuration <= 0f) return;
+        float previous = Mathf.SmoothStep(0f, 1f, appliedHitPushTime / boxingHitPushDuration);
+        appliedHitPushTime = Mathf.Min(appliedHitPushTime + Time.deltaTime, boxingHitPushDuration);
+        float current = Mathf.SmoothStep(0f, 1f, appliedHitPushTime / boxingHitPushDuration);
+        Vector3 offset = pendingHitPush * (current - previous);
+        float distance = offset.magnitude;
+        if (distance > 0f)
+        {
+            // 경로 끝과 물리 벽 중 먼저 만나는 경계까지만 NavMeshAgent에 변위를 보낸다.
+            if (agent.Raycast(transform.position + offset, out NavMeshHit edge))
+                distance = Mathf.Max(0f, Mathf.Min(distance, edge.distance - .005f));
+            Vector3 direction = offset.normalized;
+            foreach (RaycastHit hit in Physics.SphereCastAll(transform.position + Vector3.up * .45f, agent.radius,
+                direction, distance, obstructionLayers, QueryTriggerInteraction.Ignore))
+            {
+                if (!hit.transform.IsChildOf(transform) && !hit.transform.IsChildOf(player.transform))
+                    distance = Mathf.Max(0f, Mathf.Min(distance, hit.distance - .005f));
+            }
+            agent.Move(direction * distance);
+        }
+        if (appliedHitPushTime >= boxingHitPushDuration) pendingHitPush = Vector3.zero;
     }
 
     /// <summary>기존 잡기 API를 유지하며 지정 시간 동안 공격·방어·이동을 중단한다.</summary>

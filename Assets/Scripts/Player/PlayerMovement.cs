@@ -19,6 +19,12 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField, Min(0f)] private float jumpForce = 1.3f;
 
     private CharacterController characterController;
+    private PlayerCombatActions combatActions;
+    private Vector3 boxingHitPushDirection;
+    private float boxingHitPushDistance;
+    private float boxingHitPushDuration;
+    private float boxingHitPushElapsed;
+    internal bool IsMmaMovementLocked => combatActions != null && combatActions.BlocksMmaMovement;
     [Header("Crouch")]
     [SerializeField, Min(0.1f)] private float crouchHeight = 1f;
     [SerializeField, Min(0f)] private float crouchSpeed = 1.5f;
@@ -30,7 +36,8 @@ public class PlayerMovement : MonoBehaviour
     private float dodgeUntil;
     private Vector3 dodgeVelocity;
     private bool moveReported;
-    public bool CanDodge => IsSimulationEnabled && characterController != null && characterController.isGrounded && Time.time >= dodgeUntil;
+    public bool CanDodge => IsSimulationEnabled && !IsMmaMovementLocked &&
+        characterController != null && characterController.isGrounded && Time.time >= dodgeUntil;
     /// <summary>
     /// 접지와 이동 시뮬레이션 조건을 확인하여 회피 방향·속도·지속 시간을 기록한다. 스태미나는 호출자가 검사한다.
     /// </summary>
@@ -59,8 +66,11 @@ public class PlayerMovement : MonoBehaviour
         if (wasEnabled) characterController.enabled = false;
         transform.SetPositionAndRotation(position, rotation);
         if (wasEnabled) characterController.enabled = true;
+        TeleportVersion++;
     }
     public bool IsGrounded => characterController != null && characterController.isGrounded;
+    public int TeleportVersion { get; private set; }
+    public bool IsDodging => Time.time < dodgeUntil;
     public bool IsCrouching { get; private set; }
     public float CrouchMovementSpeed => Mathf.Min(targetSpeed, crouchSpeed);
 
@@ -157,6 +167,7 @@ public class PlayerMovement : MonoBehaviour
     private void Awake()
     {
         characterController = GetComponent<CharacterController>();
+        combatActions = GetComponent<PlayerCombatActions>();
         standingHeight = characterController.height;
         standingCenter = characterController.center;
     }
@@ -168,8 +179,13 @@ public class PlayerMovement : MonoBehaviour
     {
         if (!IsSimulationEnabled) return;
         UpdateRotation();
-        UpdateSpeed();
-        UpdateTravelDirection();
+        // 입력 Update 뒤에 평가하므로 첫 펀치와 같은 프레임의 점프·이동 요청도 물리 이동 전에 비운다.
+        if (IsMmaMovementLocked) StopLocomotion();
+        else
+        {
+            UpdateSpeed();
+            UpdateTravelDirection();
+        }
         UpdateVerticalVelocity();
         UpdateMovement();
     }
@@ -230,7 +246,7 @@ public class PlayerMovement : MonoBehaviour
     /// </summary>
     public void Jump()
     {
-        if (!IsSimulationEnabled) return;
+        if (!IsSimulationEnabled || IsMmaMovementLocked) return;
         if (!IsCrouching) jumpRequested = true;
     }
 
@@ -241,14 +257,39 @@ public class PlayerMovement : MonoBehaviour
     /// </summary>
     public void Stop()
     {
+        StopLocomotion();
+        facingDirection = Vector3.zero;
+        boxingHitPushElapsed = boxingHitPushDuration;
+    }
+
+    private void StopLocomotion()
+    {
         CancelDodge();
         moveDirection = Vector3.zero;
-        facingDirection = Vector3.zero;
         travelDirection = Vector3.zero;
         horizontalVelocity = Vector3.zero;
         targetSpeed = 0f;
         currentSpeed = 0f;
         jumpRequested = false;
+    }
+
+    internal void ApplyBoxingHitPush(Vector3 direction, float distance, float duration)
+    {
+        direction.y = 0f;
+        if (!IsSimulationEnabled || distance <= 0f || duration <= 0f || direction.sqrMagnitude < .0001f) return;
+        boxingHitPushDirection = direction.normalized;
+        boxingHitPushDistance = distance;
+        boxingHitPushDuration = duration;
+        boxingHitPushElapsed = 0f;
+    }
+
+    private Vector3 ConsumeBoxingHitPush(float deltaTime)
+    {
+        if (deltaTime <= 0f || boxingHitPushElapsed >= boxingHitPushDuration) return Vector3.zero;
+        float from = Mathf.SmoothStep(0f, boxingHitPushDistance, boxingHitPushElapsed / boxingHitPushDuration);
+        boxingHitPushElapsed = Mathf.Min(boxingHitPushElapsed + deltaTime, boxingHitPushDuration);
+        float to = Mathf.SmoothStep(0f, boxingHitPushDistance, boxingHitPushElapsed / boxingHitPushDuration);
+        return boxingHitPushDirection * (to - from);
     }
 
     /// <summary>
@@ -336,9 +377,10 @@ public class PlayerMovement : MonoBehaviour
     {
         Vector3 requestedHorizontalVelocity = Time.time < dodgeUntil ? dodgeVelocity : travelDirection * currentSpeed;
         Vector3 finalVelocity = requestedHorizontalVelocity + Vector3.up * verticalVelocity;
+        Vector3 hitPush = ConsumeBoxingHitPush(Time.deltaTime);
 
         // 실제 이동은 이 한 곳에서만 처리한다.
-        characterController.Move(finalVelocity * Time.deltaTime);
+        characterController.Move(finalVelocity * Time.deltaTime + hitPush);
 
         // CollisionFlags는 CharacterController가 이동하면서 어느 방향에서 충돌했는지 알려주는 enum이다.
         if ((characterController.collisionFlags & CollisionFlags.Above) != 0 &&
@@ -349,6 +391,9 @@ public class PlayerMovement : MonoBehaviour
 
         Vector3 actualVelocity = characterController.velocity;
         horizontalVelocity = new Vector3(actualVelocity.x, 0f, actualVelocity.z);
+        // 제자리 피격을 보행 시작이나 달리기 속도로 전달하지 않는다.
+        if (hitPush.sqrMagnitude > 0f && requestedHorizontalVelocity.sqrMagnitude < .0001f)
+            horizontalVelocity = Vector3.zero;
         bool moving = horizontalVelocity.sqrMagnitude > 0.01f;
         if (moving && !moveReported) Succeeded?.Invoke(DemoAction.Move, this);
         moveReported = moving;

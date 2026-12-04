@@ -372,7 +372,8 @@ public class ThirdPersonAimController : MonoBehaviour
             if (frontalWeight > 0f)
             {
                 // 카메라에 맞춘 기존 파지를 기준으로 삼고, 이 뒤에는 흉곽을 총열에 맞춰 다시 돌리지 않는다.
-                frontalAimPose.Apply(viewForward.normalized, currentWeapon.WeaponName, frontalWeight, !isReloading);
+                Transform pistolMuzzle = !isReloading && currentWeapon.WeaponName == WeaponName.Pistol ? aimDirection : null;
+                frontalAimPose.Apply(viewForward.normalized, currentWeapon.WeaponName, frontalWeight, !isReloading, pistolMuzzle);
             }
             return;
         }

@@ -5,7 +5,7 @@ using UnityEngine.Events;
 /// <summary>
 /// 튜토리얼에 보고할 이동·전투·상호작용 성공 행동을 구분한다.
 /// </summary>
-public enum DemoAction { Move, Inspect, Jump, Crouch, Dodge, EvadeHit, PunchHit, DaggerHit, BlockHit, Grab, Assassination, ShotHit, Reload, Equip, Pickup, Medication, Dialogue, DoorOpened, ShotFired, MeleeAttackStarted, CombatStance }
+public enum DemoAction { Move, Inspect, Jump, Crouch, Dodge, EvadeHit, PunchHit, DaggerHit, BlockHit, Grab, Assassination, ShotHit, Reload, Equip, Pickup, Medication, Dialogue, DoorOpened, ShotFired, MeleeAttackStarted, CombatStance, InteractAccepted }
 
 /// <summary>
 /// 게임플레이 성공 알림을 현재 튜토리얼 단계의 대상·행동 조건과 대조하고 안내 진행을 관리한다.
@@ -47,6 +47,7 @@ public class TutorialManager : MonoBehaviour
         public bool requireAllMovementKeys = true;
         public bool requireFirearm;
         public bool requireEquipmentKey;
+        public bool completeWhenKeysLearned;
         public UnityEvent onStarted = new();
         public UnityEvent onCompleted = new();
     }
@@ -77,15 +78,16 @@ public class TutorialManager : MonoBehaviour
     private bool sequencePending;
     private bool foundStep;
     private int lastCountedFrame = -1;
-    private int movementKeyMask;
     private int keySuccessMask;
+    private int lastStepExclusive;
+    private int lastStepChangeFrame = -1;
     private bool presentationBlocked;
     private Step equipmentSuccessStep;
     private PlayerEquipmentKind equipmentSuccessKind;
     private PlayerController player;
     private PlayerCombatActions combatActions;
     private int lastAttackRequest = -1;
-    public int CompletedKeyMask => CurrentStep != null && CurrentStep.keys == TutorialKeyLayout.WASD ? movementKeyMask : keySuccessMask;
+    public int CompletedKeyMask => keySuccessMask;
 
     private void Awake()
     {
@@ -97,22 +99,41 @@ public class TutorialManager : MonoBehaviour
     // 거실 도착 전 가족 안내처럼, 선행 조건을 기다리는 동안 T 키도 표시를 우회하지 못한다.
     public void SetPresentationBlocked(bool blocked) { presentationBlocked = blocked; }
 
-    // 실제 성공 이벤트를 읽는 Bridge만 호출한다. 인벤토리가 HUD를 숨겨도 같은 단계의 이력은 보존한다.
+    // 씬 브리지가 확인한 조작 성공을 기록한다. 키 색과 전체 조작 완료는 같은 비트를 사용한다.
     public void RecordKeySuccess(int index)
     {
-        if (index < 0 || index > 7 || !running || !IsCurrentFlow || CurrentStep == null ||
-            displayState == TutorialDisplayState.Hiding || displayState == TutorialDisplayState.Stopped) return;
+        if (index < 0 || index > 7 || !CanRecordSuccess) return;
         int bit = 1 << index;
         if ((keySuccessMask & bit) != 0) return;
+        Step step = CurrentStep;
+        int requiredMask = RequiredKeyMask(step.keys);
+        if (step.completeWhenKeysLearned && (requiredMask & bit) == 0) return;
         keySuccessMask |= bit;
-        Changed?.Invoke();
+        if (step.completeWhenKeysLearned && (keySuccessMask & requiredMask) == requiredMask)
+        {
+            currentCount = Mathf.Max(1, step.requiredCount);
+            CompleteStep();
+        }
+        else Changed?.Invoke();
     }
-    public int MovementKeyMask { get { return movementKeyMask; } }
+
+    private static int RequiredKeyMask(TutorialKeyLayout layout)
+    {
+        switch (layout)
+        {
+            case TutorialKeyLayout.WASD: return 0b1111;
+            case TutorialKeyLayout.Inventory: return 0b11;
+            case TutorialKeyLayout.FirearmControls: return 0b111;
+            default: return 0;
+        }
+    }
+
+    public int MovementKeyMask => CurrentStep != null && CurrentStep.keys == TutorialKeyLayout.WASD ? keySuccessMask : 0;
     private GameFlowStage requestedStage;
     private WeaponAssaultRifle weapon;
     public event Action Changed;
     public bool IsCompleted { get; private set; }
-    public Step CurrentStep => steps != null && currentStep >= 0 && currentStep < steps.Length ? steps[currentStep] : null;
+    public Step CurrentStep => !IsCompleted && steps != null && currentStep >= 0 && currentStep < steps.Length ? steps[currentStep] : null;
     public int StepNumber => IsCompleted ? StepTotal : currentStep + 1;
     public int StepTotal
     {
@@ -186,19 +207,26 @@ public class TutorialManager : MonoBehaviour
     private void Hit(UnityEngine.Object target) => Report(DemoAction.ShotHit, target);
     private void Fired(Vector3 position)
     {
-        if (CanRecordCombatFeedback && CurrentStep.keys == TutorialKeyLayout.FirearmControls) RecordKeySuccess(0);
+        if (CanRecordSuccess && CurrentStep.keys == TutorialKeyLayout.FirearmControls) RecordKeySuccess(0);
         Report(DemoAction.ShotFired, weapon);
     }
     private void ReloadStarted(WeaponAssaultRifle target)
     {
-        if (CanRecordCombatFeedback && CurrentStep.keys == TutorialKeyLayout.FirearmControls) RecordKeySuccess(2);
+        if (CanRecordSuccess && CurrentStep.keys == TutorialKeyLayout.FirearmControls &&
+            !CurrentStep.completeWhenKeysLearned) RecordKeySuccess(2);
     }
-    private bool CanRecordCombatFeedback => running && IsCurrentFlow && CurrentStep != null &&
-        displayState == TutorialDisplayState.Active && gameplayUI != null && gameplayUI.CanCountTutorial(this);
+    private bool CanRecordSuccess => running && !changingStep && IsCurrentFlow && CurrentStep != null &&
+        Time.frameCount != lastStepChangeFrame && (displayState == TutorialDisplayState.Active ||
+        displayState == TutorialDisplayState.Showing) && gameplayUI != null && gameplayUI.HasTutorialPresentation(this);
     /// <summary>
     /// 실제 재장전 완료를 현재 튜토리얼 조건에 보고한다.
     /// </summary>
-    private void Reloaded(WeaponAssaultRifle target) => Report(DemoAction.Reload, target);
+    private void Reloaded(WeaponAssaultRifle target)
+    {
+        if (target == weapon && CanRecordSuccess && CurrentStep.keys == TutorialKeyLayout.FirearmControls &&
+            CurrentStep.completeWhenKeysLearned) RecordKeySuccess(2);
+        Report(DemoAction.Reload, target);
+    }
     /// <summary>
     /// 실제 아이템 획득 알림을 현재 튜토리얼 또는 UI 표시로 전달한다.
     /// </summary>
@@ -211,8 +239,25 @@ public class TutorialManager : MonoBehaviour
         BeginTutorialFromStep(1);
     }
 
+    internal void BeginTutorialFromAction(DemoAction action, UnityEngine.Object target)
+    {
+        if (steps == null) return;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            if (steps[i] == null || steps[i].action != action || steps[i].target != target) continue;
+            BeginTutorialFromStep(i + 1);
+            return;
+        }
+    }
+
     // Page 전용 연출로 대체된 안내를 표시하지 않고 기존 후속 단계부터 시작한다.
     public void BeginTutorialFromStep(int firstStep)
+    {
+        BeginTutorialRange(firstStep, steps == null ? 0 : steps.Length);
+    }
+
+    // 사격과 근접 안내는 각 미션이 허용하는 단계만 사용한다.
+    internal void BeginTutorialRange(int firstStep, int lastStep)
     {
         if (!isActiveAndEnabled || running || IsCompleted || (!standaloneTest && (flow == null || !flow.HasBegun))) return;
         if (steps == null || steps.Length == 0)
@@ -221,9 +266,10 @@ public class TutorialManager : MonoBehaviour
             warnedMissingSteps = true;
             return;
         }
-        if (firstStep < 1 || firstStep > steps.Length) return;
+        if (firstStep < 1 || lastStep < firstStep || lastStep > steps.Length) return;
         presentationRequest++;
         currentStep = firstStep - 2;
+        lastStepExclusive = lastStep;
         revision = standaloneTest ? revision + 1 : flow.Revision;
         requestedStage = standaloneTest ? default : flow.CurrentStage;
         foundStep = false;
@@ -238,11 +284,11 @@ public class TutorialManager : MonoBehaviour
     private void NextStep()
     {
         currentCount = 0;
-        movementKeyMask = 0;
         keySuccessMask = 0;
+        lastStepChangeFrame = Time.frameCount;
         equipmentSuccessStep = null;
-        do { currentStep++; } while (currentStep < steps.Length && (steps[currentStep] == null || (!standaloneTest && steps[currentStep].stage != flow.CurrentStage)));
-        if (currentStep >= steps.Length)
+        do { currentStep++; } while (currentStep < lastStepExclusive && (steps[currentStep] == null || (!standaloneTest && steps[currentStep].stage != flow.CurrentStage)));
+        if (currentStep >= lastStepExclusive)
         {
             running = false;
             sequencePending = foundStep;
@@ -286,7 +332,6 @@ public class TutorialManager : MonoBehaviour
     {
         if (!running || request != presentationRequest || displayState != TutorialDisplayState.Showing || !IsCurrentFlow) return;
         displayState = TutorialDisplayState.Active;
-        lastCountedFrame = Time.frameCount;
         changingStep = true;
         try { CurrentStep?.onStarted.Invoke(); }
         finally { changingStep = false; }
@@ -298,13 +343,12 @@ public class TutorialManager : MonoBehaviour
     /// </summary>
     public void Report(DemoAction action, UnityEngine.Object target)
     {
-        // Show 완료 이후에만 실제 성공을 센다. Hide/대기/같은 프레임의 늦은 신호는 무시한다.
-        if (!running || changingStep || displayState != TutorialDisplayState.Active ||
-            Time.frameCount == lastCountedFrame || !IsCurrentFlow || currentStep < 0 || currentStep >= steps.Length ||
-            gameplayUI == null || !gameplayUI.CanCountTutorial(this)) return;
-        Step step = steps[currentStep];
+        if (!CanRecordSuccess || Time.frameCount == lastCountedFrame) return;
+        Step step = CurrentStep;
+        if (step.completeWhenKeysLearned) return;
         // WASD 키를 모두 요구하는 것은 이동 입력 학습 단계뿐이다. 도착 단계는 실제 대상 도착으로 판단한다.
-        if (step.keys == TutorialKeyLayout.WASD && step.action == DemoAction.Move && step.requireAllMovementKeys && movementKeyMask != 15) return;
+        if (step.keys == TutorialKeyLayout.WASD && step.action == DemoAction.Move && step.requireAllMovementKeys &&
+            (keySuccessMask & 0b1111) != 0b1111) return;
         if ((!standaloneTest && step.stage != flow.CurrentStage) || step.action != action ||
             !MatchesTarget(step, target)) return;
         if (step.requireFirearm && (equipment == null ||
@@ -314,21 +358,49 @@ public class TutorialManager : MonoBehaviour
         if (step.keys == TutorialKeyLayout.QuickSlot && action == DemoAction.Medication &&
             (itemUse == null || !itemUse.LastSuccessfulUseWasEquipped)) return;
         if (step.checkEquipmentKind && (equipment == null || equipment.CurrentKind != step.equipmentKind)) return;
-        // 완료가 확인된 조작의 키만 녹색으로 남긴 뒤 기존 Hide 연출을 실행한다.
-        if (step.keys == TutorialKeyLayout.Interact || step.keys == TutorialKeyLayout.QuickSlot ||
-            step.keys == TutorialKeyLayout.MouseLeft || step.keys == TutorialKeyLayout.Knife)
-            RecordKeySuccess(0);
-        if (step.keys == TutorialKeyLayout.FirearmEquip && equipment != null)
-            RecordKeySuccess(equipment.CurrentKind == PlayerEquipmentKind.AssaultRifle ? 0 : 1);
         currentCount++;
         lastCountedFrame = Time.frameCount;
-        bool cleared = currentCount >= Mathf.Max(1, step.requiredCount);
-        if (cleared) displayState = TutorialDisplayState.Hiding;
-        int request = presentationRequest;
+        if (currentCount < Mathf.Max(1, step.requiredCount))
+        {
+            Changed?.Invoke();
+            return;
+        }
+        // 실제 성공 조건을 통과한 키 색과 Hide 요청을 한 번에 반영한다.
+        keySuccessMask |= ActionKeyMask(step.keys, action);
+        CompleteStep();
+    }
+
+    private int ActionKeyMask(TutorialKeyLayout layout, DemoAction action)
+    {
+        switch (layout)
+        {
+            case TutorialKeyLayout.Interact:
+            case TutorialKeyLayout.QuickSlot:
+            case TutorialKeyLayout.MouseLeft:
+            case TutorialKeyLayout.Knife:
+            case TutorialKeyLayout.Forward: return 1;
+            case TutorialKeyLayout.Guard: return action == DemoAction.BlockHit ? 1 : 0;
+            case TutorialKeyLayout.MeleeTraining: return action == DemoAction.MeleeAttackStarted ? 1 : 0;
+            case TutorialKeyLayout.FirearmEquip:
+                return equipment != null && equipment.CurrentKind == PlayerEquipmentKind.Pistol ? 2 : 1;
+            default: return 0;
+        }
+    }
+
+    private void CompleteStep()
+    {
+        displayState = TutorialDisplayState.Hiding;
+        int request = ++presentationRequest;
         Changed?.Invoke();
-        if (!cleared || !running || request != presentationRequest || displayState != TutorialDisplayState.Hiding) return;
-        request = ++presentationRequest;
+        if (!running || request != presentationRequest || displayState != TutorialDisplayState.Hiding) return;
         if (!gameplayUI.TryHideTutorial(this, request)) OnTutorialPresentationCancelled(request);
+    }
+
+    internal void SkipUnshownStep(DemoAction action, UnityEngine.Object target)
+    {
+        if (!running || !IsCurrentFlow || displayState != TutorialDisplayState.WaitingForShow ||
+            CurrentStep == null || CurrentStep.action != action || !MatchesTarget(CurrentStep, target)) return;
+        NextStep();
     }
 
     /// <summary>
@@ -349,8 +421,13 @@ public class TutorialManager : MonoBehaviour
     internal void OnTutorialPresentationCancelled(int request)
     {
         if (!running || request != presentationRequest || !IsPresenting) return;
+        if (displayState == TutorialDisplayState.Hiding)
+        {
+            // 표시가 이미 사라져도 확정된 조작은 다시 열지 않는다.
+            OnTutorialHidden(request);
+            return;
+        }
         presentationRequest++;
-        currentCount = 0;
         lastCountedFrame = Time.frameCount;
         displayState = TutorialDisplayState.WaitingForShow;
         Changed?.Invoke();
@@ -373,14 +450,12 @@ public class TutorialManager : MonoBehaviour
     /// <summary>Bridge가 실제 이동을 확인한 키만 기록한다. 같은 키와 UI/컷씬 중 입력은 성공시키지 않는다.</summary>
     public void RecordMovementKey(int index)
     {
-        if (index < 0 || index > 3 || !running || !IsCurrentFlow || CurrentStep == null ||
-            CurrentStep.keys != TutorialKeyLayout.WASD || displayState != TutorialDisplayState.Active ||
-            gameplayUI == null || !gameplayUI.CanCountTutorial(this)) return;
-        int bit = 1 << index;
-        if ((movementKeyMask & bit) != 0) return;
-        movementKeyMask |= bit;
-        Changed?.Invoke();
-        if (movementKeyMask == 15 && CurrentStep.requireAllMovementKeys) Report(DemoAction.Move, CurrentStep.target);
+        Step step = CurrentStep;
+        if (index < 0 || index > 3 || !CanRecordSuccess || step.keys != TutorialKeyLayout.WASD) return;
+        if ((keySuccessMask & (1 << index)) != 0) return;
+        RecordKeySuccess(index);
+        if (!step.completeWhenKeysLearned && MovementKeyMask == 0b1111 && step.requireAllMovementKeys)
+            Report(DemoAction.Move, step.target);
     }
     /// <summary>
     /// 지정 대화 대상의 실제 완료를 튜토리얼에 보고한다.
@@ -395,7 +470,7 @@ public class TutorialManager : MonoBehaviour
     /// </summary>
     private void LateUpdate()
     {
-        if (CanRecordCombatFeedback && equipmentSuccessStep == CurrentStep && equipment != null &&
+        if (CanRecordSuccess && equipmentSuccessStep == CurrentStep && equipment != null &&
             equipmentSuccessKind == equipment.CurrentKind) Report(DemoAction.Equip, equipment);
         ObserveCombatFeedback();
         if (!running && !sequencePending) return;
@@ -409,15 +484,18 @@ public class TutorialManager : MonoBehaviour
         if (request == presentationRequest && IsCompleted && !standaloneTest && flow != null)
             flow.TryCompleteStage(stage, completedRevision, this);
     }
-    // 공격 요청의 새 ID, 실제 조준/방어 상태만 관찰한다. 전투 실행과 완료 조건은 바꾸지 않는다.
+    // 기존 전투 컴포넌트가 승인한 공격 요청과 실제 조준 상태만 안내에 전달한다.
     private void ObserveCombatFeedback()
     {
         bool newAttack = combatActions != null && combatActions.IsRunning && combatActions.RequestId != lastAttackRequest;
         if (combatActions != null) lastAttackRequest = combatActions.RequestId;
-        if (!CanRecordCombatFeedback || player == null) return;
+        if (!CanRecordSuccess || player == null) return;
         TutorialKeyLayout layout = CurrentStep.keys;
-        if (newAttack && combatActions.CanContinueAction && (layout == TutorialKeyLayout.MeleeTraining || layout == TutorialKeyLayout.MouseLeft))
-            RecordKeySuccess(0);
+        if (newAttack && combatActions.CanContinueAction && layout == TutorialKeyLayout.MeleeTraining)
+        {
+            if (CurrentStep.action == DemoAction.MeleeAttackStarted) Report(DemoAction.MeleeAttackStarted, combatActions);
+            else RecordKeySuccess(0);
+        }
         if (!player.CanControlPlayer) return;
         if (layout == TutorialKeyLayout.FirearmControls && player.IsAiming) RecordKeySuccess(1);
         if (layout == TutorialKeyLayout.MmaControls)
@@ -425,7 +503,6 @@ public class TutorialManager : MonoBehaviour
             if (player.IsMmaCombatStance) RecordKeySuccess(0);
             if (melee != null && melee.IsBlocking) RecordKeySuccess(1);
         }
-        else if (layout == TutorialKeyLayout.Guard && melee != null && melee.IsBlocking) RecordKeySuccess(0);
     }
 
     /// <summary>
@@ -470,7 +547,6 @@ public class TutorialManager : MonoBehaviour
         presentationBlocked = false;
         equipmentSuccessStep = null;
         keySuccessMask = 0;
-        movementKeyMask = 0;
         IsCompleted = false;
         sequencePending = false;
         currentCount = 0;

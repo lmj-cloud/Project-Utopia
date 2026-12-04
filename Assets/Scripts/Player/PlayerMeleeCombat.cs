@@ -303,7 +303,7 @@ public class PlayerMeleeCombat : MonoBehaviour
                 Vector3 point = collider.ClosestPoint(attackOrigin.position);
                 Vector3 normal = attackOrigin.position - point;
                 bool mma = equipment != null && equipment.CurrentKind == PlayerEquipmentKind.Gloves;
-                if (opponent != null && opponent.CanBlockAttack(attackOrigin.position))
+                if (opponent != null && opponent.TryBlockAttack(attackOrigin.position))
                 {
                     if (mma) PlayMmaContact(true, point, normal);
                     continue;
@@ -374,7 +374,7 @@ public class PlayerMeleeCombat : MonoBehaviour
             Vector3 direction = collider.ClosestPoint(attackOrigin.position) - attackOrigin.position;
             if (Vector3.Angle(attackOrigin.forward, direction) > attackAngle * 0.5f || !HasLineOfSight(collider)) continue;
             notified.Add(opponent);
-            opponent.OnPlayerAttackStarted(attackOrigin.position);
+            opponent.OnPlayerAttackStarted(attackOrigin.position, id);
         }
     }
     /// <summary>
@@ -449,6 +449,11 @@ public class PlayerMeleeCombat : MonoBehaviour
     /// </summary>
     public CombatHitResult ReceiveAttackResult(float amount, Vector3 sourcePosition)
     {
+        return ReceiveAttackResult(amount, sourcePosition, 0f, 0f);
+    }
+
+    internal CombatHitResult ReceiveAttackResult(float amount, Vector3 sourcePosition, float pushDistance, float pushDuration)
+    {
         if (status == null || status.IsDead || amount <= 0f || float.IsNaN(amount) || float.IsInfinity(amount) ||
             !isActiveAndEnabled || playerController == null || (!playerController.CanControlPlayer && !CanReceiveScriptedMmaAttacks)) return CombatHitResult.Rejected;
         if (IsDodging)
@@ -458,10 +463,15 @@ public class PlayerMeleeCombat : MonoBehaviour
             return CombatHitResult.Evaded;
         }
         bool defended = enableMmaGuard && blocking && Vector3.Angle(transform.forward, sourcePosition - transform.position) <= blockAngle * 0.5f;
+        float healthBeforeHit = status.CurrentHealth;
         status.TakeDamage(defended ? amount * (1f - blockReduction) : amount);
         if (defended) Succeeded?.Invoke(DemoAction.BlockHit, this);
         if (defended && animator != null) animator.OnDefenseHit();
         CombatHitResult result = defended ? CombatHitResult.Blocked : CombatHitResult.UnblockedHit;
+        // 피해 이벤트에서 다운이나 컷씬이 시작되었다면 그 위치 제어를 우선한다.
+        if (result == CombatHitResult.UnblockedHit && status.CurrentHealth < healthBeforeHit && !status.IsDead &&
+            playerController.CanUseMma && !playerController.HasAnimationControlLock && movement != null)
+            movement.ApplyBoxingHitPush(transform.position - sourcePosition, pushDistance, pushDuration);
         AttackReceived?.Invoke(result);
         return result;
     }
