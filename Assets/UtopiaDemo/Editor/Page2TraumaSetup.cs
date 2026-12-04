@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEngine.Timeline;
 using Unity.Cinemachine;
 
-/// <summary>기존 Page2의 지정된 연출에만 1인칭·이명 참조를 연결한다. 공통 코드와 원본 S06은 변경하지 않는다.</summary>
+/// <summary>Page2의 1인칭 카메라와 넉다운 화면을 연결한다.</summary>
 public static class Page2TraumaSetup
 {
     [MenuItem("Utopia/Page2/Apply first-person trauma presentation")]
@@ -27,11 +27,12 @@ public static class Page2TraumaSetup
         var player = Read<PlayerController>(storyData, "player");
         var playerCamera = Read<PlayerCameraController>(storyData, "playerCamera");
         var animator = Read<PlayerAnimatorController>(storyData, "playerAnimator").CombatAnimator;
-        var ringSource = Read<AudioSource>(adapterData, "ringing");
+        var opponent = Read<SparringOpponent>(storyData, "opponent");
+        var opponentAnimator = Array.Find(opponent.GetComponentsInChildren<Animator>(true), candidate => candidate.isHuman);
         var output = Read<Camera>(storyData, "healthCamera");
         var head = animator.GetBoneTransform(HumanBodyBones.Head);
-        if (head == null || ringSource.clip == null || output.GetComponent<CinemachineBrain>() == null)
-            throw new InvalidOperationException("머리 뼈/이명 AudioClip/출력 Brain이 필요합니다.");
+        if (head == null || opponentAnimator == null || output.GetComponent<CinemachineBrain>() == null)
+            throw new InvalidOperationException("머리 뼈/상대 Humanoid Animator/출력 Brain이 필요합니다.");
         var effects = story.GetComponent<Page2TraumaPerspective>();
         if (effects == null) effects = story.gameObject.AddComponent<Page2TraumaPerspective>();
         var cameraTransform = Child(story.transform, "CM_Page2TraumaFirstPerson");
@@ -44,28 +45,13 @@ public static class Page2TraumaSetup
         if (camera == null) camera = cameraTransform.gameObject.AddComponent<CinemachineCamera>();
         camera.Priority = 0;
         var lens = camera.Lens; lens.FieldOfView = 72f; lens.NearClipPlane = .025f; camera.Lens = lens;
-        var soundTransform = Child(story.transform, "TraumaTinnitus");
-        if (soundTransform == null)
-        {
-            soundTransform = new GameObject("TraumaTinnitus").transform;
-            soundTransform.SetParent(story.transform, false);
-        }
-        var sound = soundTransform.GetComponent<AudioSource>();
-        if (sound == null) sound = soundTransform.gameObject.AddComponent<AudioSource>();
-        var battleMix = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/UtopiaDemo/Page2/Audio/S06_SubjectiveBattlefieldLoop.wav");
-        sound.clip = battleMix != null ? battleMix : ringSource.clip;
-        sound.playOnAwake = false; sound.loop = true;
-        sound.spatialBlend = 0f; sound.volume = 0f;
-        sound.outputAudioMixerGroup = ringSource.outputAudioMixerGroup;
         var data = new SerializedObject(effects);
         Set(data, "playerCamera", playerCamera); Set(data, "health", player.GetComponent<PlayerStatus>());
         Set(data, "head", head); Set(data, "playerRoot", player.transform);
         Set(data, "brain", output.GetComponent<CinemachineBrain>()); Set(data, "firstPersonCamera", camera);
-        Set(data, "tinnitus", sound);
+        Set(data, "opponentAnimator", opponentAnimator);
         Set(data, "melee", player.GetComponent<PlayerMeleeCombat>());
         Set(data, "consciousness", ConfigureConsciousness(story.transform, output));
-        data.FindProperty("impactGain").floatValue = .12f;
-        data.FindProperty("collapsePeakGain").floatValue = .75f;
         var renderers = player.GetComponentsInChildren<Renderer>(true);
         var array = data.FindProperty("occludingRenderers"); array.arraySize = renderers.Length;
         for (int i = 0; i < renderers.Length; i++) array.GetArrayElementAtIndex(i).objectReferenceValue = renderers[i];
@@ -76,7 +62,7 @@ public static class Page2TraumaSetup
         var sequence = Read<Capstone.Direction.DirectionSequence>(adapterData, "sequence");
         var sequenceData = new SerializedObject(sequence); Set(sequenceData, "screen", null); sequenceData.ApplyModifiedPropertiesWithoutUndo();
         Mute("Assets/UtopiaDemo/Page2/Timeline/Page2S06Presentation.playable",
-            "Trauma overlay Alpha", "Fade / Blink Alpha", "Ringing Audio");
+            "Trauma overlay Alpha", "Fade / Blink Alpha", "Approach Audio", "Ringing Audio", "Page2 • Visible gunfire");
         Mute("Assets/UtopiaDemo/Page2/Timeline/Page2GlitchStunned.playable", "Glitch color / opacity", "Fade / Blink Alpha");
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene);
@@ -146,6 +132,7 @@ public static class Page2TraumaSetup
         }
         var image = child.GetComponent<UnityEngine.UI.Image>();
         image.color = Color.black; image.raycastTarget = false;
+        if (child.GetComponent<Page2EyelidShape>() == null) child.gameObject.AddComponent<Page2EyelidShape>();
         return (RectTransform)child;
     }
     private static Transform Child(Transform parent, string name)

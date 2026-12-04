@@ -20,6 +20,8 @@ public class Page1WakeSequence : MonoBehaviour
     [SerializeField] private UnityEvent onStandUpRequested = new UnityEvent();
     [SerializeField] private UnityEvent onWakeCompleted = new UnityEvent();
     [SerializeField] private UnityEvent onWakeCancelled = new UnityEvent();
+    [Header("집 BGM")]
+    [SerializeField] private AudioSource houseMusic;
     [Header("실제 침대 기상 기준점")]
     [SerializeField] private Transform wakeStartPoint;
     [SerializeField] private UnityEngine.Timeline.AnimationTrack wakeMovementTrack;
@@ -50,7 +52,35 @@ public class Page1WakeSequence : MonoBehaviour
     {
         // 다른 플레이어 컴포넌트의 Start 초기화가 끝난 후 소유권을 요청한다.
         yield return null;
-        if (beginOnStart) BeginWake();
+        Page1TutorialBridge bridge = GetTutorialBridge();
+        bool playIntro = true;
+        yield return UtopiaSaveSession.PreparePage(UtopiaCheckpoints.Page1Start, player,
+            bridge?.CheckpointMissions, record => RestoreAfterWake(record, bridge), value => playIntro = value);
+        if (playIntro && beginOnStart) BeginWake();
+    }
+
+    private Page1TutorialBridge GetTutorialBridge()
+    {
+        for (int i = 0; i < onWakeCompleted.GetPersistentEventCount(); i++)
+            if (onWakeCompleted.GetPersistentTarget(i) is Page1TutorialBridge bridge)
+                return bridge;
+        return null;
+    }
+
+    private bool RestoreAfterWake(UtopiaSaveData record, Page1TutorialBridge bridge)
+    {
+        if (bridge == null || screenEffects == null || !screenEffects.IsReady || screenEffects.IsRunning)
+            return false;
+
+        // 기상 Timeline을 건너뛰면 첫 프레임의 검은 화면이 남으므로 공통 로딩 커버가 내려가기 전에 해제한다.
+        if (!bridge.RestoreHomeCheckpoint(record.checkpoint) || !screenEffects.TryClearIdleFade())
+            return false;
+
+        ResetLocomotionParameters();
+        HasCompleted = true;
+        Phase = "Completed";
+        PlayHouseMusic();
+        return true;
     }
 
     public void BeginWake()
@@ -151,7 +181,17 @@ public class Page1WakeSequence : MonoBehaviour
         HasCompleted = true;
         CompletionCount++;
         Phase = "Completed";
+        PlayHouseMusic();
         onWakeCompleted.Invoke();
+        Page1TutorialBridge bridge = GetTutorialBridge();
+        UtopiaSaveSession.Commit(UtopiaCheckpoints.Page1Awake, player, bridge?.CheckpointMissions, 1);
+    }
+
+    private void PlayHouseMusic()
+    {
+        // 정상 기상과 이어하기가 같은 Page1 전용 소스를 사용한다. 이미 재생 중인 곡의 위치를 유지한다.
+        if (houseMusic == null || houseMusic.clip == null || houseMusic.isPlaying) return;
+        houseMusic.Play();
     }
 
     private void ResetLocomotionParameters()

@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 962408a1f492c0e44a6663d9c2e2488e, type: 3}
+  m_Name: CommonSoundClips
+  m_EditorClassIdentifier: Assembly-CSharp::CommonSoundClips
+  woodWalk: {fileID: 8300000, guid: 10d3cde3443ee5e4c8df9b76fc216e2c, type: 3}
+  concreteWalk: {fileID: 8300000, guid: daa3593f8f536d147a4a685ec3cea7f5, type: 3}
+  concreteRun: {fileID: 8300000, guid: 103a9630b7e1f5d4a90a8b6320d2d5fb, type: 3}
+  grassWalk: {fileID: 8300000, guid: 6033f7b51b2cdec4c9788026518da42c, type: 3}
+  metalWalk: {fileID: 8300000, guid: b8c7fe08f78afdd43b654236540f5a07, type: 3}
+  uiOpen: {fileID: 8300000, guid: 521881723d6ad264a882be7e692c0ecd, type: 3}
+  tutorialClose: {fileID: 8300000, guid: e3bdb079f4d68254095f75742c2afcab, type: 3}
+  uiConfirm: {fileID: 8300000, guid: 1123fdb8d142dab488ee785975d453fe, type: 3}
+  uiCancel: {fileID: 8300000, guid: 37c592cda58662544838dc5b12ca68d8, type: 3}
+  pickup: {fileID: 8300000, guid: 124c9713892f5244f825306811672fc0, type: 3}

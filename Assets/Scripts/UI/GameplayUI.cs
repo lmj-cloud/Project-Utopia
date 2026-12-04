@@ -9,6 +9,7 @@ using UnityEngine.UI;
 /// </summary>
 public class GameplayUI : MonoBehaviour
 {
+    [SerializeField] private CommonUiAudio commonAudio;
     [Header("Tutorial")]
     [SerializeField] private TutorialManager tutorial;
     [SerializeField] private TutorialKeyImages tutorialKeyImages;
@@ -228,7 +229,13 @@ public class GameplayUI : MonoBehaviour
     /// <summary>
     /// 데모 종료 화면 표시를 요청한다.
     /// </summary>
-    public void ShowDemoEnd() { IsDemoEndVisible = true; if (endPanel != null) endPanel.SetActive(true); }
+    public void ShowDemoEnd()
+    {
+        IsDemoEndVisible = true;
+        if (endPanel == null || endPanel.activeSelf) return;
+        endPanel.SetActive(true);
+        if (endPanel.activeInHierarchy && commonAudio != null) commonAudio.Play(CommonUiCue.Open);
+    }
     /// <summary>
     /// 남은 HUD·종료·안내 표시를 초기 상태로 되돌린다.
     /// </summary>
@@ -368,6 +375,10 @@ public class GameplayUI : MonoBehaviour
     public bool CanCountTutorial(TutorialManager owner) => owner != null && owner == tutorial &&
         presentationOwner == owner && TutorialHUDAllowed && tutorialPanel != null && tutorialPanel.activeInHierarchy;
 
+    // 같은 입력이 대화나 인벤토리를 열어도, 이미 표시하던 단계의 실제 성공은 유효하다.
+    internal bool HasTutorialPresentation(TutorialManager owner) =>
+        owner != null && owner == tutorial && presentationOwner == owner && tutorialPanel != null;
+
     /// <summary>
     /// 현재 안내 요청을 표시할 수 있는지 검사하고 애니메이션을 요청한다.
     /// </summary>
@@ -384,7 +395,18 @@ public class GameplayUI : MonoBehaviour
     public bool TryHideTutorial(TutorialManager owner, int request)
     {
         if (owner == null || owner != tutorial || owner.DisplayState != TutorialManager.TutorialDisplayState.Hiding ||
-            presentationOwner != owner || tutorialAnimation != null) return false;
+            presentationOwner != owner) return false;
+        if (!TutorialHUDAllowed || tutorialPanel == null || !tutorialPanel.activeInHierarchy)
+        {
+            // 보이지 않는 완료 패널은 정리하고, HUD가 돌아올 때 다시 나타나지 않게 한다.
+            FinishTutorialHide(owner, request);
+            return true;
+        }
+        if (tutorialAnimation != null)
+        {
+            StopCoroutine(tutorialAnimation);
+            tutorialAnimation = null;
+        }
         return PlayTutorialAnimation(owner, request, false);
     }
 
@@ -434,6 +456,7 @@ public class GameplayUI : MonoBehaviour
         int stateHash, AnimationClip clip, bool show)
     {
         float elapsed = 0f;
+        bool hasPlayedCue = false;
         // 비활성 패널의 Animator가 초기화된 뒤 상태를 검사하고 처음부터 재생한다.
         yield return null;
         if (version != presentationVersion || presentationOwner != owner || presentationRequest != request) yield break;
@@ -452,9 +475,14 @@ public class GameplayUI : MonoBehaviour
                 FailTutorialAnimation(owner, request);
                 yield break;
             }
-            // 대화/인벤토리/HUD 잠금 동안에는 상태·재생 시간을 보존하고 성공을 집계하지 않는다.
             if (!TutorialHUDAllowed || !tutorialPanel.activeInHierarchy)
             {
+                if (!show)
+                {
+                    tutorialAnimation = null;
+                    FinishTutorialHide(owner, request);
+                    yield break;
+                }
                 yield return null;
                 continue;
             }
@@ -465,18 +493,17 @@ public class GameplayUI : MonoBehaviour
                 FailTutorialAnimation(owner, request);
                 yield break;
             }
+            // 같은 요청이 HUD에 다시 나타나도 전환음은 첫 Animator 평가에서만 재생한다.
+            if (!hasPlayedCue)
+            {
+                hasPlayedCue = true;
+                if (commonAudio != null) commonAudio.Play(show ? CommonUiCue.Open : CommonUiCue.TutorialClose);
+            }
             if (!tutorialAnimator.IsInTransition(0) && state.normalizedTime >= 1f)
             {
                 tutorialAnimation = null;
                 if (show) owner.OnTutorialShown(request);
-                else
-                {
-                    // Hide 마지막 프레임이 평가된 뒤에만 끈다. 이전 실행의 정리는 콜백 전에 끝낸다.
-                    presentationOwner = null;
-                    tutorialWasVisible = false;
-                    tutorialPanel.SetActive(false);
-                    owner.OnTutorialHidden(request);
-                }
+                else FinishTutorialHide(owner, request);
                 yield break;
             }
             elapsed += Time.unscaledDeltaTime;
@@ -488,6 +515,13 @@ public class GameplayUI : MonoBehaviour
             }
             yield return null;
         }
+    }
+
+    private void FinishTutorialHide(TutorialManager owner, int request)
+    {
+        // 이전 표시의 오브젝트와 Coroutine을 먼저 정리한 뒤 다음 단계로 넘긴다.
+        CancelTutorialPresentation(owner);
+        if (owner != null) owner.OnTutorialHidden(request);
     }
 
     /// <summary>
@@ -533,6 +567,12 @@ public class GameplayUI : MonoBehaviour
     private void UpdateTutorialVisibility()
     {
         bool visible = tutorial != null && tutorial.IsPresenting && presentationOwner == tutorial && TutorialHUDAllowed;
+        if (!visible && presentationOwner != null &&
+            presentationOwner.DisplayState == TutorialManager.TutorialDisplayState.Hiding)
+        {
+            FinishTutorialHide(presentationOwner, presentationRequest);
+            return;
+        }
         if (visible && tutorialWasVisible && tutorialPanel != null && !tutorialPanel.activeSelf)
         {
             TutorialManager owner = presentationOwner;

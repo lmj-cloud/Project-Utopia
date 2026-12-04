@@ -38,6 +38,14 @@ public class InteractionPrompt : MonoBehaviour
     {
         UpdatePromptPose();
         UpdateKeyText();
+        if (playerInteraction != null && playerInteraction.WasAcceptedThisFrame(interactionTarget))
+        {
+            isVisible = false;
+            if (panelAnimator != null && panelAnimator.isActiveAndEnabled && panelAnimator.isInitialized)
+                panelAnimator.Play("Base Layer.Hidden", 0, 0f);
+            if (canvasGroup != null) canvasGroup.alpha = 0f;
+            return;
+        }
         bool canShow = playerController != null && playerController.CanControlPlayer &&
             playerInteraction != null && interactionTarget != null &&
             playerInteraction.SelectedTarget == interactionTarget;

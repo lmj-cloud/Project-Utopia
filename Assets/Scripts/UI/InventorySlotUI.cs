@@ -64,8 +64,9 @@ public class InventorySlotUI : MonoBehaviour, IPointerClickHandler, IPointerDown
         if (data.button == PointerEventData.InputButton.Right && equipped) owner.UnassignQuickSlot(this);
         else if (data.button == PointerEventData.InputButton.Left && !data.dragging && item != null)
         {
-            owner.ShowSlotDetails(this, item, quantity);
-            if (data.clickCount == 2 && !equipped) owner.EquipStorageSlot(this);
+            bool isEquipClick = data.clickCount == 2 && !equipped;
+            owner.ShowSlotDetails(this, item, quantity, !isEquipClick);
+            if (isEquipClick) owner.EquipStorageSlot(this);
         }
     }
     /// <summary>

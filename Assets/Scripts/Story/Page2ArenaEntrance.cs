@@ -1,5 +1,8 @@
 ﻿using System.Collections;
 using UnityEngine;
+using Unity.Cinemachine;
+using UnityEngine.Playables;
+using UnityEngine.Timeline;
 
 /// <summary>기존 Page2 도착과 경기 시작 사이의 가족 발견/링 입장만 연결한다.</summary>
 public class Page2ArenaEntrance : MonoBehaviour
@@ -14,6 +17,7 @@ public class Page2ArenaEntrance : MonoBehaviour
     [SerializeField] private ScreenEffectController screenEffects;
     [SerializeField] private CanvasGroup blackOverlay;
     [SerializeField] private Transform combatSpawn;
+    [SerializeField] private Transform arrivalSpawn;
     [SerializeField] private Collider ringTrigger;
     [Header("실제 링 내부에서만 상대 활성화")]
     [SerializeField] private GameObject ringOpponent;
@@ -25,10 +29,10 @@ public class Page2ArenaEntrance : MonoBehaviour
         if (ringOpponent != null) ringOpponent.SetActive(false);
     }
 
-    /// <summary>기존 Player 전용 Trigger와 링 이동 Signal이 같은 일회성 활성화 경로를 사용한다.</summary>
+    /// <summary>바닥 표시를 밟고 실제 링 안에 도착한 순간에만 상대를 활성화한다.</summary>
     public void ActivateOpponentInsideRing()
     {
-        if (OpponentActivationCount != 0 || (!AwaitingRing && !IsRunning) || ringOpponent == null ||
+        if (OpponentActivationCount != 0 || !isEnteringRing || ringOpponent == null ||
             opponentActivationArea == null || player == null || !FamilyCompleted) return;
         Vector3 point = player.transform.position + Vector3.up * .8f;
         if (!opponentActivationArea.bounds.Contains(point)) return;
@@ -41,7 +45,7 @@ public class Page2ArenaEntrance : MonoBehaviour
     public bool RingCompleted { get; private set; }
     public bool IsRunning { get; private set; }
     public int RingStartCount { get; private set; }
-    private bool coveredArrival;
+    private bool isEnteringRing;
     private bool ownsEffects;
     private Vector3 entryPosition;
     private Quaternion entryRotation;
@@ -61,42 +65,96 @@ public class Page2ArenaEntrance : MonoBehaviour
         FamilyCompleted = true;
         AwaitingRing = true;
         Release();
+        story.SaveFamilyCheckpoint();
     }
+
+    internal bool RestoreAfterFamily(bool inRing)
+    {
+        if (ringTrigger == null || ringOpponent == null || opponentActivationArea == null) return false;
+        // 경기 전 저장이 새 링 안쪽을 가리키거나 경기 저장이 상판 밖을 가리키면 해당 단계의 스폰을 쓴다.
+        Vector3 position = player.transform.position;
+        bool insideRing = opponentActivationArea.bounds.Contains(position + Vector3.up * .8f);
+        if (insideRing != inRing || !UtopiaSaveSession.IsSafeCheckpointPosition(player, position))
+        {
+            Transform spawn = inRing ? combatSpawn : arrivalSpawn;
+            if (!UtopiaSaveSession.TryRestoreAtCheckpointAnchor(player, spawn)) return false;
+        }
+        if (!RestoreFamilyPlayerHeight()) return false;
+        FamilyCompleted = true;
+        AwaitingRing = !inRing;
+        RingCompleted = inRing;
+        isEnteringRing = false;
+        ringTrigger.gameObject.SetActive(!inRing);
+        ringTrigger.enabled = !inRing;
+        ringOpponent.SetActive(inRing);
+        RingStartCount = inRing ? 1 : 0;
+        OpponentActivationCount = inRing ? 1 : 0;
+        return true;
+    }
+
+    private bool RestoreFamilyPlayerHeight()
+    {
+        PlayableDirector director = familySpotting != null ? familySpotting.Director : null;
+        PlayerAnimatorController playerAnimator = player.GetComponent<PlayerAnimatorController>();
+        if (director == null || director.playableAsset == null ||
+            playerAnimator == null || playerAnimator.CombatAnimator == null) return false;
+
+        Animator animator = playerAnimator.CombatAnimator;
+        foreach (PlayableBinding output in director.playableAsset.outputs)
+        {
+            AnimationTrack track = output.sourceObject as AnimationTrack;
+            if (track == null || director.GetGenericBinding(track) != animator) continue;
+
+            // 가족 연출을 건너뛰어도 기존 보행 높이를 적용해 접지와 표면 발소리를 복원한다.
+            Vector3 localPosition = animator.transform.localPosition;
+            localPosition.y = track.position.y;
+            animator.transform.localPosition = localPosition;
+            return true;
+        }
+        return false;
+    }
+
     public void RingEntered()
     {
         if (!isActiveAndEnabled || !AwaitingRing || IsRunning || RingCompleted || !player.CanControlPlayer) return;
+        if (!screenEffects.TryAcquire(this)) return;
+        ownsEffects = true;
         Snapshot();
         // 입력 잠금을 얻기 전에 이전 이동 파라미터를 정리한다.
         PlayerAnimatorController animator = player.GetComponent<PlayerAnimatorController>();
         animator.CurrentSpeed = 0f;
         animator.MoveHorizontal = 0f;
         animator.MoveVertical = 0f;
-        if (!screenEffects.TryAcquire(this)) return;
-        ownsEffects = true;
+        // OnTriggerStay 및 추가 Collider가 같은 물리 프레임에 도착해도 한 번만 진입한다.
         AwaitingRing = false;
-        RingStartCount++;
+        isEnteringRing = true;
         ringTrigger.enabled = false;
         Acquire();
-        StartCoroutine(EnterRing());
+        TimelineEnterCombat();
     }
-    private IEnumerator EnterRing()
-    {
-        yield return ringEntrance.Play();
-        if (!ringEntrance.Completed || !coveredArrival) { Fail("링 입장 정상 인계 실패"); yield break; }
-        // Timeline 그래프 해제 뒤 Humanoid Animator가 다시 평가된 프레임에 인계한다.
-        yield return null;
-        // 원래 경기 소개가 자기 잠금을 얻은 뒤 이 어댑터의 잠금만 해제한다.
-        if (!story.TryBeginArenaIntro()) { Fail("기존 경기 소개 시작 실패"); yield break; }
-        RingCompleted = true;
-        Release();
-    }
+
+    // 기존 Signal의 공개 연결을 보존한다. 바닥 Trigger는 같은 프레임에 이 메서드를 호출한다.
     public void TimelineEnterCombat()
     {
-        if (!IsRunning || !ownsEffects || blackOverlay.alpha < .999f) return;
+        if (!isEnteringRing || RingCompleted) return;
+        Vector3 previousTarget = playerCamera.ThirdPersonTarget.position;
         movement.Teleport(combatSpawn.position, combatSpawn.rotation);
         playerCamera.SynchronizeDirection(combatSpawn.rotation);
+        // 이전 추적 위치에서 링 위로 카메라가 미끄러져 오는 현상을 방지한다.
+        CinemachineCore.OnTargetObjectWarped(playerCamera.ThirdPersonTarget, playerCamera.ThirdPersonTarget.position - previousTarget);
         ActivateOpponentInsideRing();
-        coveredArrival = true;
+        if (OpponentActivationCount != 1 || !story.TryBeginArenaIntro())
+        {
+            Fail("링 위치 또는 경기 소개 인계 실패");
+            return;
+        }
+
+        RingStartCount++;
+        RingCompleted = true;
+        isEnteringRing = false;
+        ringTrigger.gameObject.SetActive(false);
+        // 기존 경기 소개가 입력과 카메라를 확보한 뒤 입장 측의 잠금만 반환한다.
+        Release();
     }
     private void Snapshot()
     {
@@ -132,6 +190,7 @@ public class Page2ArenaEntrance : MonoBehaviour
         if (movement != null) movement.Teleport(entryPosition, entryRotation);
         if (playerCamera != null) playerCamera.SynchronizeDirection(cameraRotation);
         if (ownsEffects && blackOverlay != null) blackOverlay.alpha = 0;
+        ResetRingEntry();
         Release();
         Debug.LogError("[Page2 입장] " + reason, this);
     }
@@ -144,6 +203,20 @@ public class Page2ArenaEntrance : MonoBehaviour
         if (movement != null) movement.Teleport(entryPosition, entryRotation);
         if (playerCamera != null) playerCamera.SynchronizeDirection(cameraRotation);
         if (ownsEffects && blackOverlay != null) blackOverlay.alpha = 0;
+        ResetRingEntry();
         Release();
+    }
+
+    private void ResetRingEntry()
+    {
+        if (!isEnteringRing) return;
+        isEnteringRing = false;
+        if (OpponentActivationCount > 0)
+        {
+            ringOpponent.SetActive(false);
+            OpponentActivationCount = 0;
+        }
+        AwaitingRing = story.Stage == Page2Stage.Arrival;
+        ringTrigger.enabled = AwaitingRing;
     }
 }

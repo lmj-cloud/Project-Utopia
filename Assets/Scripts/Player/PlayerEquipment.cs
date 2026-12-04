@@ -84,7 +84,15 @@ public class PlayerEquipment : MonoBehaviour
     private EquipmentSlot storySlot;
     private bool initialized;
     public WeaponAssaultRifle CurrentWeapon => !IsMelee && current != null ? current.weapon : null;
+    internal WeaponAssaultRifle GetCheckpointWeapon(WeaponName name)
+    {
+        if (name == WeaponName.AssaultRifle) return assaultRifle?.weapon;
+        if (name == WeaponName.Pistol) return pistol?.weapon;
+        return null;
+    }
     public event System.Action<WeaponAssaultRifle> OnWeaponChanged;
+    public bool IsHandFirearmVisible { get; private set; }
+    public event System.Action<bool> HandFirearmVisibilityChanged;
 
     /// <summary>
     /// 장비 참조를 준비하고 중복되지 않게 초기 장착 상태를 적용한다.
@@ -291,38 +299,61 @@ public class PlayerEquipment : MonoBehaviour
     private void UpdateDisplays()
     {
         bool showHandModel = equipmentDraw == null || equipmentDraw.IsHandModelVisible;
-        SetDisplay(assaultRifle, assaultRifle == current && showHandModel);
-        SetDisplay(pistol, pistol == current && showHandModel);
+        bool isRifleVisible = SetDisplay(assaultRifle, assaultRifle == current && showHandModel);
+        bool isPistolVisible = SetDisplay(pistol, pistol == current && showHandModel);
         SetDisplay(gloves, gloves == current);
         SetDisplay(dagger, dagger == current && showHandModel);
         if (equipmentDraw != null)
         {
             equipmentDraw.RefreshStoredModels(isActiveAndEnabled && storyDisplayOwner == null);
         }
+
+        // 장착 선택 알림은 손에 모델이 넘어가기 전에 발생한다. 손과 보관 모델을 적용한 뒤 HUD에 알린다.
+        bool isFirearmKind = CurrentKind == PlayerEquipmentKind.AssaultRifle || CurrentKind == PlayerEquipmentKind.Pistol;
+        WeaponAssaultRifle weapon = CurrentWeapon;
+        bool isHandFirearmVisible = isFirearmKind && weapon != null && weapon.isActiveAndEnabled &&
+            (isRifleVisible || isPistolVisible);
+        if (IsHandFirearmVisible != isHandFirearmVisible)
+        {
+            IsHandFirearmVisible = isHandFirearmVisible;
+            HandFirearmVisibilityChanged?.Invoke(isHandFirearmVisible);
+        }
     }
     /// <summary>
-    /// 장비 표시 오브젝트의 활성 상태를 설정한다.
+    /// 장비 Renderer를 갱신하고 일반 플레이에서 보이는 손 모델이 있는지 반환한다.
     /// </summary>
-    private void SetDisplay(EquipmentSlot slot, bool equipped)
+    private bool SetDisplay(EquipmentSlot slot, bool equipped)
     {
-        if (slot == null) return;
+        if (slot == null) return false;
         bool story = storyDisplayOwner != null;
         if (slot.firstPersonDisplay != null)
             SetRenderers(slot.firstPersonDisplay.GetComponentsInChildren<Renderer>(true), story && slot == storySlot);
         bool visible = equipped && isActiveAndEnabled && !story;
         if (slot.thirdPersonWeaponRenderers != null && slot.thirdPersonWeaponRenderers.Length > 0)
-            SetRenderers(slot.thirdPersonWeaponRenderers, visible);
-        else if (slot.thirdPersonDisplay != null && slot.thirdPersonDisplay.GetComponent<Animator>() == null &&
+            return SetRenderers(slot.thirdPersonWeaponRenderers, visible);
+        if (slot.thirdPersonDisplay != null && slot.thirdPersonDisplay.GetComponent<Animator>() == null &&
             slot.thirdPersonDisplay.GetComponent<WeaponAssaultRifle>() == null && slot.thirdPersonDisplay != gameObject)
-            SetRenderers(slot.thirdPersonDisplay.GetComponentsInChildren<Renderer>(true), visible);
+            return SetRenderers(slot.thirdPersonDisplay.GetComponentsInChildren<Renderer>(true), visible);
         // Character roots with gameplay components stay active; their weapon Renderers must be connected explicitly.
+        return false;
     }
     /// <summary>
-    /// 연결된 장비 Renderer의 표시 상태를 일괄 적용한다.
+    /// 연결된 장비 Renderer를 갱신하고 활성 표시 오브젝트가 있는지 확인한다.
     /// </summary>
-    private static void SetRenderers(Renderer[] renderers, bool visible)
+    private static bool SetRenderers(Renderer[] renderers, bool visible)
     {
-        foreach (Renderer renderer in renderers) if (renderer != null) renderer.enabled = visible;
+        bool hasVisibleRenderer = false;
+        foreach (Renderer renderer in renderers)
+        {
+            if (renderer == null) continue;
+
+            renderer.enabled = visible;
+            if (visible && !hasVisibleRenderer && renderer.gameObject.activeInHierarchy)
+            {
+                hasVisibleRenderer = true;
+            }
+        }
+        return hasVisibleRenderer;
     }
 
     /// <summary>
@@ -333,7 +364,11 @@ public class PlayerEquipment : MonoBehaviour
         if (inventory == null) inventory = GetComponent<PlayerInventory>();
         if (inventory != null) inventory.Changed += OwnershipChanged;
         OwnershipChanged();
-        if (initialized) SetEquipped(current, true);
+        if (initialized)
+        {
+            SetEquipped(current, true);
+            UpdateDisplays();
+        }
     }
 
     /// <summary>

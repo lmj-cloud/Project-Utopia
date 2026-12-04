@@ -14,7 +14,9 @@ public class EnemyAnimatorController : MonoBehaviour
     [SerializeField] private AnimationClip walkMotion;
     [SerializeField] private AnimationClip punchLeftMotion;
     [SerializeField] private AnimationClip punchRightMotion;
+    [SerializeField] private AnimationClip punchUppercutMotion;
     [SerializeField] private AnimationClip guardMotion;
+    [SerializeField] private AnimationClip guardHitMotion;
     [SerializeField] private AnimationClip hitMotion;
 
     [Header("MMA 방향별 이동 (연결한 전용 Controller에서만 사용)")]
@@ -24,6 +26,8 @@ public class EnemyAnimatorController : MonoBehaviour
     public bool UsesDirectionalLocomotion { get { return useDirectionalLocomotion; } }
     private static readonly int MoveX = Animator.StringToHash("MoveX");
     private static readonly int MoveY = Animator.StringToHash("MoveY");
+    private static readonly int BoxingStepPlaybackSpeed = Animator.StringToHash("BoxingStepPlaybackSpeed");
+    private const float BoxingStepMetersPerSecond = 1f;
 
     private static readonly int Speed = Animator.StringToHash("Speed");
     private static readonly int IsGuarding = Animator.StringToHash("IsGuarding");
@@ -49,7 +53,7 @@ public class EnemyAnimatorController : MonoBehaviour
     private bool isAttacking;
     private SparringOpponent attackOwner;
     private int requestId;
-    private bool isRightPunch;
+    private BoxingPunch armedPunch;
     private int startedFrame;
     private int armedFrame;
     private bool isArmed;
@@ -137,18 +141,25 @@ public class EnemyAnimatorController : MonoBehaviour
     {
         if (!useDirectionalLocomotion || !CanAnimate()) return;
         Vector3 velocity = Vector3.zero;
-        float maximumSpeed = 1f;
+        float blendReferenceSpeed = 1f;
         if (locomotionAgent != null && locomotionAgent.isActiveAndEnabled && locomotionAgent.isOnNavMesh)
         {
             velocity = locomotionAgent.velocity;
-            maximumSpeed = Mathf.Max(0.01f, locomotionAgent.speed);
+            blendReferenceSpeed = Mathf.Max(0.01f, locomotionAgent.speed);
         }
         velocity.y = 0f;
+        float speed = velocity.magnitude;
+        // Page2 복싱 스텝은 초당 1m로 제작됐다. 느린 걸음은 보폭을 줄이고 추격은 걸음 주기를 빠르게 한다.
+        if (HasParameter(BoxingStepPlaybackSpeed, AnimatorControllerParameterType.Float))
+        {
+            blendReferenceSpeed = BoxingStepMetersPerSecond;
+            animator.SetFloat(BoxingStepPlaybackSpeed, Mathf.Max(1f, speed / BoxingStepMetersPerSecond));
+        }
         Vector3 localVelocity = Vector3.zero;
         if (locomotionAgent != null && velocity.sqrMagnitude > 0.0009f)
-            localVelocity = locomotionAgent.transform.InverseTransformDirection(velocity) / maximumSpeed;
+            localVelocity = locomotionAgent.transform.InverseTransformDirection(velocity) / blendReferenceSpeed;
         localVelocity = Vector3.ClampMagnitude(localVelocity, 1f);
-        animator.SetFloat(Speed, velocity.magnitude);
+        animator.SetFloat(Speed, speed);
         animator.SetFloat(MoveX, localVelocity.x, directionDampTime, Time.deltaTime);
         animator.SetFloat(MoveY, localVelocity.z, directionDampTime, Time.deltaTime);
     }
@@ -173,10 +184,14 @@ public class EnemyAnimatorController : MonoBehaviour
 
     public void PlayFollowupPunch(bool right)
     {
-        if (!CanAnimate()) return;
-        // The opposite-hand trigger has no transition out of a held punch state.
-        // Finish the blend before the incoming clip's ArmAttack at 0.033 seconds.
-        animator.CrossFadeInFixedTime(right ? "Base Layer.PunchRight" : "Base Layer.PunchLeft", .012f, 0, 0f);
+        PlayFollowupPunch(right ? BoxingPunch.Hook : BoxingPunch.Jab);
+    }
+
+    internal void PlayFollowupPunch(BoxingPunch punch)
+    {
+        if (!CanPlayPunch(punch)) return;
+        // 완료 상태의 트리거를 다시 누르지 않고 해당 타격의 새 상태에 연결한다.
+        animator.CrossFadeInFixedTime("Base Layer." + PunchState(punch), .04f, 0, 0f);
     }
 
     /// <summary>공격 중 방어 금지를 표현하고 방어 상태를 전달한다. 판단 자체는 AI가 한다.</summary>
@@ -203,6 +218,12 @@ public class EnemyAnimatorController : MonoBehaviour
         animator.SetTrigger(Hit);
     }
 
+    internal void PlayGuardHit()
+    {
+        if (!CanAnimate() || !animator.GetBool(IsGuarding) || !HasMotion("GuardHit", guardHitMotion, true)) return;
+        animator.CrossFadeInFixedTime("Base Layer.GuardHit", .04f, 0, 0f);
+    }
+
     /// <summary>대련 진행 여부를 전용 bool 파라미터에 전달한다.</summary>
     public void SetTraining(bool training)
     {
@@ -226,6 +247,10 @@ public class EnemyAnimatorController : MonoBehaviour
         {
             animator.SetFloat(MoveX, 0f);
             animator.SetFloat(MoveY, 0f);
+            if (HasParameter(BoxingStepPlaybackSpeed, AnimatorControllerParameterType.Float))
+            {
+                animator.SetFloat(BoxingStepPlaybackSpeed, 1f);
+            }
         }
         animator.SetBool(IsGuarding, false);
         animator.SetBool(IsAttacking, false);
@@ -236,17 +261,50 @@ public class EnemyAnimatorController : MonoBehaviour
     /// <summary>이벤트 모드에서 실제 사용할 손별 모션이 준비됐는지 확인한다.</summary>
     public bool CanPlayPunch(bool right)
     {
+        return CanPlayPunch(right ? BoxingPunch.Hook : BoxingPunch.Jab);
+    }
+
+    internal bool CanPlayPunch(BoxingPunch punch)
+    {
         if (!CanAnimate()) return false;
-        AnimatorStateInfo current = animator.GetCurrentAnimatorStateInfo(0);
-        return !current.IsName("Base Layer.HitReaction") || current.normalizedTime >= 1f;
+        return HasMotion(PunchState(punch), PunchClip(punch), true) && !IsReactingToHit();
+    }
+
+    internal bool IsReactingToHit()
+    {
+        if (animator == null || !animator.isInitialized) return false;
+        return IsReaction(animator.GetCurrentAnimatorStateInfo(0)) ||
+            animator.IsInTransition(0) && IsReaction(animator.GetNextAnimatorStateInfo(0));
+    }
+
+    private static bool IsReaction(AnimatorStateInfo state)
+    {
+        return state.normalizedTime < 1f && (state.IsName("Base Layer.HitReaction") || state.IsName("Base Layer.GuardHit"));
+    }
+
+    private static string PunchState(BoxingPunch punch)
+    {
+        if (punch == BoxingPunch.Uppercut) return "PunchUppercut";
+        return punch == BoxingPunch.Hook ? "PunchRight" : "PunchLeft";
+    }
+
+    private AnimationClip PunchClip(BoxingPunch punch)
+    {
+        if (punch == BoxingPunch.Uppercut) return punchUppercutMotion;
+        return punch == BoxingPunch.Hook ? punchRightMotion : punchLeftMotion;
     }
 
     /// <summary>실행 시의 토큰과 손을 기록한다. Clip에 고정된 요청 번호를 저장하지 않는다.</summary>
     public void BindAttackRequest(SparringOpponent owner, int id, bool right)
     {
+        BindAttackRequest(owner, id, right ? BoxingPunch.Hook : BoxingPunch.Jab);
+    }
+
+    internal void BindAttackRequest(SparringOpponent owner, int id, BoxingPunch punch)
+    {
         attackOwner = owner;
         requestId = id;
-        isRightPunch = right;
+        armedPunch = punch;
         startedFrame = Time.frameCount;
         isArmed = false;
         hasConsumedHit = false;
@@ -267,11 +325,12 @@ public class EnemyAnimatorController : MonoBehaviour
     private bool MatchesEvent(AnimationEvent animationEvent)
     {
         if (attackOwner == null || attackOwner.AttackTiming != ActionTimingMode.AnimationEvent ||
-            !attackOwner.OwnsAttack(requestId, isRightPunch) || animationEvent == null || !CanAnimate() ||
-            Time.frameCount < startedFrame || animator.IsInTransition(0)) return false;
-        string state = isRightPunch ? "Base Layer.PunchRight" : "Base Layer.PunchLeft";
-        AnimationClip clip = isRightPunch ? punchRightMotion : punchLeftMotion;
+            !attackOwner.OwnsAttack(requestId, armedPunch == BoxingPunch.Hook) || animationEvent == null || !CanAnimate() ||
+            Time.frameCount < startedFrame) return false;
+        string state = "Base Layer." + PunchState(armedPunch);
+        AnimationClip clip = PunchClip(armedPunch);
         AnimatorStateInfo current = animator.GetCurrentAnimatorStateInfo(0);
+        if (!current.IsName(state) && animator.IsInTransition(0)) current = animator.GetNextAnimatorStateInfo(0);
         return current.IsName(state) && current.fullPathHash == animationEvent.animatorStateInfo.fullPathHash &&
             animationEvent.animatorClipInfo.clip == clip &&
             Mathf.Abs(current.normalizedTime - animationEvent.animatorStateInfo.normalizedTime) < 0.1f;
@@ -280,7 +339,7 @@ public class EnemyAnimatorController : MonoBehaviour
     /// <summary>공격 Clip 초반 0~0.15 구간의 Arm 이벤트로 후속 이벤트 수신을 준비한다.</summary>
     public void ArmAttack(AnimationEvent animationEvent)
     {
-        if (!MatchesEvent(animationEvent) || animationEvent.animatorStateInfo.normalizedTime > 0.15f) return;
+        if (!MatchesEvent(animationEvent) || animationEvent.time > PunchClip(armedPunch).length * .15f) return;
         isArmed = true;
         armedFrame = Time.frameCount;
     }
@@ -288,17 +347,17 @@ public class EnemyAnimatorController : MonoBehaviour
     /// <summary>검증된 Clip의 타격 이벤트를 토큰과 손 구분을 유지해 한 번 전달한다.</summary>
     public void OnAttackHitFrame(AnimationEvent animationEvent)
     {
-        if (!isArmed || Time.frameCount <= armedFrame || hasConsumedHit || hasConsumedComplete || !MatchesEvent(animationEvent)) return;
+        if (!isArmed || Time.frameCount < armedFrame || hasConsumedHit || hasConsumedComplete || !MatchesEvent(animationEvent)) return;
         hasConsumedHit = true;
-        attackOwner.OnAttackHitFrame(requestId, isRightPunch);
+        attackOwner.OnAttackHitFrame(requestId, armedPunch == BoxingPunch.Hook);
     }
 
     /// <summary>타격과 별도로 실제 Clip의 완료 이벤트를 한 번 전달한다.</summary>
     public void OnAttackAnimationFinished(AnimationEvent animationEvent)
     {
-        if (!isArmed || Time.frameCount <= armedFrame || hasConsumedComplete || !MatchesEvent(animationEvent)) return;
+        if (!isArmed || Time.frameCount < armedFrame || hasConsumedComplete || !MatchesEvent(animationEvent)) return;
         hasConsumedComplete = true;
-        attackOwner.OnAttackAnimationFinished(requestId, isRightPunch);
+        attackOwner.OnAttackAnimationFinished(requestId, armedPunch == BoxingPunch.Hook);
     }
 
     private void WarnOnce(string reason)

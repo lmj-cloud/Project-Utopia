@@ -20,6 +20,7 @@ public class PageTimelineSequence : MonoBehaviour
         public bool overrideProgressMode;
         public DialogueProgressMode progressMode = DialogueProgressMode.Manual;
         public bool synchronizeCamera;
+        public bool oncePerPlayback;
     }
 
     [SerializeField] private PlayableDirector director;
@@ -44,6 +45,7 @@ public class PageTimelineSequence : MonoBehaviour
     private ICinemachineCamera currentDialogueCamera;
     private bool dialoguePresentationBusy;
     public bool IsDialoguePresentationBusy { get { return dialoguePresentationBusy; } }
+    private readonly System.Collections.Generic.HashSet<int> startedDialogueCues = new System.Collections.Generic.HashSet<int>();
     private bool waiting;
     private bool active;
     private bool looping;
@@ -54,6 +56,7 @@ public class PageTimelineSequence : MonoBehaviour
     public bool IsRunning { get { return active; } }
     public bool Completed { get; private set; }
     public PlayableDirector Director { get { return director; } }
+    internal event Action<int, bool> DialogueCueFinished;
 
     private void Awake()
     {
@@ -72,6 +75,7 @@ public class PageTimelineSequence : MonoBehaviour
         if (origin != null && referencePose != null)
             origin.SetPositionAndRotation(referencePose.position, Quaternion.Euler(0, referencePose.eulerAngles.y, 0));
         active = true;
+        startedDialogueCues.Clear();
         Completed = false;
         blockedByFollower = false;
         lastSafeTime = 0;
@@ -178,18 +182,35 @@ public class PageTimelineSequence : MonoBehaviour
     {
         if (!Application.isPlaying || !active || dialogue == null || index < 0 || index >= dialogueCues.Length) return;
         DialogueCue cue = dialogueCues[index];
-        IEnumerator routine = PlayDialogueCue(cue);
+        if (cue.pauseTimeline && waiting) return;
+        if (cue.oncePerPlayback && !startedDialogueCues.Add(index)) return;
+        IEnumerator routine = PlayDialogueCue(index, cue);
         if (cue.pauseTimeline) WaitFor(routine);
         else StartCoroutine(routine);
     }
 
-    private IEnumerator PlayDialogueCue(DialogueCue cue)
+    internal void RestartDialogueCue(int index)
+    {
+        if (!active) return;
+        startedDialogueCues.Remove(index);
+        DialogueSignal(index);
+    }
+
+    private IEnumerator PlayDialogueCue(int index, DialogueCue cue)
+    {
+        bool accepted = false;
+        yield return RunDialogueCue(cue, () => accepted = true);
+        DialogueCueFinished?.Invoke(index, accepted);
+    }
+
+    private IEnumerator RunDialogueCue(DialogueCue cue, Action onCompleted)
     {
         DialogueProgressMode? mode = null;
         if (cue.overrideProgressMode) mode = cue.progressMode;
         if (!cue.synchronizeCamera || dialogueCameraTrack == null)
         {
-            yield return dialogue.Play(cue.section, cue.blocksGameplay, cue.first, cue.count, this, mode, autoReadDelayMultiplier: autoReadDelayMultiplier);
+            yield return dialogue.Play(cue.section, cue.blocksGameplay, cue.first, cue.count, this, mode,
+                autoReadDelayMultiplier: autoReadDelayMultiplier, onCompleted: onCompleted);
             yield break;
         }
         dialoguePresentationBusy = true;
@@ -199,7 +220,7 @@ public class PageTimelineSequence : MonoBehaviour
             // 기존 Timeline Shot/Signal을 읽고 같은 Brain의 소유 Override만 사용한다.
             yield return BlendDialogueCamera(CameraForLine(cue.first));
             yield return dialogue.Play(cue.section, cue.blocksGameplay, cue.first, cue.count, this, mode,
-                next => BlendDialogueCamera(CameraForLine(cue.first + next)), autoReadDelayMultiplier);
+                next => BlendDialogueCamera(CameraForLine(cue.first + next)), autoReadDelayMultiplier, onCompleted: onCompleted);
             if (dialogue.LastCompleted) yield return BlendDialogueCamera(CameraAtTime(director.time));
         }
         finally

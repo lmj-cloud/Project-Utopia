@@ -9,6 +9,8 @@ public class MissionUI : MonoBehaviour
     [SerializeField] private CanvasGroup missionPanel;
     [SerializeField] private InventoryUI inventoryUI;
     [SerializeField] private TMP_Text missionTitleText;
+    [Tooltip("미션 제목에 굵게 효과를 추가합니다.")]
+    [SerializeField] private bool useBoldMissionTitle = true;
     [SerializeField] private Image missionProgressFill;
     [SerializeField] private TMP_Text missionProgressText;
     [SerializeField, Min(.01f)] private float animationDuration = .25f;
@@ -53,7 +55,12 @@ public class MissionUI : MonoBehaviour
         if (visibleMissionId != id && presentationAlpha > 0f) yield return Animate(false, request);
         if (request != version) yield break;
         visibleMissionId = id;
-        missionTitleText.text = "<b><size=22>" + title + "</size></b>\n<size=16>" + description + "</size>";
+        string formattedTitle = "<size=22>" + title + "</size>";
+        if (useBoldMissionTitle)
+        {
+            formattedTitle = "<b>" + formattedTitle + "</b>";
+        }
+        missionTitleText.text = formattedTitle + "\n<size=16>" + description + "</size>";
         SetProgress(id, latestCount, latestTarget, latestCompletion);
         yield return Animate(true, request);
         isShowing = false;

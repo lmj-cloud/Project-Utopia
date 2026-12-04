@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using System.Collections;
+using UnityEngine.Playables;
 using Capstone.Direction.Workspace.S10;
 
 /// <summary>원본 S10의 Signal·트럭 연출을 보존하며 직접 운전 차량에서 연출 리그로 인계한다.</summary>
@@ -25,9 +26,13 @@ public class Page3S10Adapter : MonoBehaviour
     [SerializeField] private Transform truckRouteStart;
     [SerializeField] private Transform contactPoint;
     [SerializeField, Min(0f)] private float authoredEntrySpeed = 15.5f;
+    [SerializeField] private bool driveTruckHorn;
+    [SerializeField, Range(0f, 1f)] private float hornAtEntry = .04f;
+    [SerializeField, Range(0f, 1f)] private float hornAtImpact = .94f;
     private Vector3 entryOffset;
     private Vector3 entryVelocityOffset;
     private Quaternion entryRotation;
+    private float hornEntryDistance;
     private bool pending;
     public S10CrashSequence Sequence { get { return sequence; } }
     public int StartCount { get; private set; }
@@ -48,6 +53,7 @@ public class Page3S10Adapter : MonoBehaviour
         if (sequence != null)
         {
             sequence.onCancelled.AddListener(Cancelled);
+            sequence.onImpact.AddListener(HoldImpactFrame);
             sequence.sequence.director.played += OriginalTimelineStarted;
         }
     }
@@ -131,6 +137,7 @@ public class Page3S10Adapter : MonoBehaviour
             Cancelled();
             return false;
         }
+        StartTruckHorn();
         StartCount++;
         if (presentation != null) presentation.Begin();
         return true;
@@ -140,11 +147,66 @@ public class Page3S10Adapter : MonoBehaviour
     {
         if (!owned || carHandoffOffset == null || carRouteStart == null) return;
         float time = (float)sequence.sequence.director.time;
+        UpdateTruckHorn(time);
         float remaining = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(time / 1.4f));
+        carHandoffOffset.position = carHandoffOffset.parent.position + GetHandoffOffset(time, remaining);
+        sequence.car.localRotation = Quaternion.Slerp(Quaternion.identity, entryRotation, remaining);
+    }
+
+    private Vector3 GetHandoffOffset(float time, float remaining)
+    {
         float velocityBlend = 1f - Mathf.Clamp01(time / .32f);
         Vector3 momentumOffset = entryVelocityOffset * (time * velocityBlend * velocityBlend);
-        carHandoffOffset.position = carHandoffOffset.parent.position + entryOffset * remaining + momentumOffset;
-        sequence.car.localRotation = Quaternion.Slerp(Quaternion.identity, entryRotation, remaining);
+        Vector3 roadForward = carRouteStart.forward;
+        float routeLength = 0f;
+        if (carContact != null)
+            routeLength = Vector3.Dot(carContact.position - carRouteStart.position, roadForward);
+        if (routeLength <= .01f)
+            return entryOffset * remaining + momentumOffset;
+
+        Vector3 entryForwardOffset = Vector3.Project(entryOffset, roadForward);
+        Vector3 sideOffset = (entryOffset - entryForwardOffset) * remaining;
+        Vector3 sideMomentum = Vector3.ProjectOnPlane(momentumOffset, roadForward);
+        if (time >= sequence.timing.ImpactAt)
+            return sideOffset + sideMomentum;
+
+        // 앞에서 인계됐을 때 시간만으로 위치 차이를 줄이면 컷신 전진이 상쇄될 수 있다.
+        // Timeline이 전진한 거리의 비율로 보정해 실제 인계 위치에서 충돌 지점까지 이어 간다.
+        Vector3 activeOffset = carHandoffOffset.position - carHandoffOffset.parent.position;
+        Vector3 authoredPosition = sequence.car.position - activeOffset;
+        float distance = Vector3.Dot(authoredPosition - carRouteStart.position, roadForward);
+        float progress = Mathf.Clamp01(distance / routeLength);
+        return sideOffset + sideMomentum + entryForwardOffset * (1f - progress);
+    }
+
+    private void StartTruckHorn()
+    {
+        if (!driveTruckHorn || sequence.horn == null) return;
+
+        // 공통 연출이 AudioSource를 백업한 직후 시작해 첫 프레임부터 낮은 음량을 적용한다.
+        hornEntryDistance = Vector3.Distance(sequence.car.position, sequence.truck.position);
+        sequence.horn.volume = hornAtEntry;
+        sequence.horn.Play();
+    }
+
+    private void UpdateTruckHorn(float time)
+    {
+        if (!driveTruckHorn || !sequence.Active || sequence.horn == null) return;
+
+        AudioSource horn = sequence.horn;
+        var timing = sequence.timing;
+        if (time < timing.ImpactAt)
+        {
+            // 서로 가까워지는 거리를 음량에 반영하고 충돌 프레임에서 최대 음량에 닿도록 한다.
+            float distance = Vector3.Distance(sequence.car.position, sequence.truck.position);
+            float approach = Mathf.InverseLerp(hornEntryDistance, 6f, distance);
+            horn.volume = Mathf.Lerp(hornAtEntry, hornAtImpact, approach * approach);
+            return;
+        }
+
+        float fadeEnd = timing.FinishAt - .1f;
+        float fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(timing.BlackAt, fadeEnd, time));
+        horn.volume = Mathf.Lerp(hornAtImpact, 0f, fade);
     }
 
     private void OnDrawGizmosSelected()
@@ -156,6 +218,23 @@ public class Page3S10Adapter : MonoBehaviour
         Gizmos.DrawLine(truckRouteStart.position, contactPoint.position);
         Gizmos.color = Color.red;
         Gizmos.DrawWireSphere(contactPoint.position, .35f);
+    }
+
+    private void HoldImpactFrame()
+    {
+        if (owned && !completed) StartCoroutine(ImpactPause());
+    }
+
+    private IEnumerator ImpactPause()
+    {
+        // Play 상태를 유지한 채 충돌 프레임만 짧게 잡는다. 게임 전체 시간은 건드리지 않는다.
+        var graph = sequence.sequence.director.playableGraph;
+        if (!graph.IsValid() || graph.GetRootPlayableCount() == 0) yield break;
+        var root = graph.GetRootPlayable(0);
+        double speed = root.GetSpeed();
+        root.SetSpeed(0d);
+        yield return new WaitForSecondsRealtime(.18f);
+        if (root.IsValid()) root.SetSpeed(speed);
     }
 
     private void Update()
@@ -212,6 +291,7 @@ public class Page3S10Adapter : MonoBehaviour
         if (sequence != null)
         {
             sequence.onCancelled.RemoveListener(Cancelled);
+            sequence.onImpact.RemoveListener(HoldImpactFrame);
             sequence.sequence.director.played -= OriginalTimelineStarted;
             if (sequence.Active) sequence.Cancel();
         }

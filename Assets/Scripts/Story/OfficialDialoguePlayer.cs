@@ -18,6 +18,8 @@ public class OfficialDialoguePlayer : MonoBehaviour
     private OfficialStoryScript.Line[] current;
     private UnityEngine.Object activeOwner;
     private int playbackRevision;
+    private int requestSerial;
+    private readonly Dictionary<UnityEngine.Object, int> cancelledRequests = new Dictionary<UnityEngine.Object, int>();
 
     private void OnEnable()
     {
@@ -28,7 +30,7 @@ public class OfficialDialoguePlayer : MonoBehaviour
         if (!ownsDialogue || current == null || index < 0 || index >= current.Length) return;
         LinePresented?.Invoke(current[index]);
     }
-    public IEnumerator Play(int section, bool blocksGameplay = true, int first = 0, int count = int.MaxValue, UnityEngine.Object owner = null, DialogueProgressMode? progressMode = null, Func<int, IEnumerator> lineTransition = null, float autoReadDelayMultiplier = 1f)
+    public IEnumerator Play(int section, bool blocksGameplay = true, int first = 0, int count = int.MaxValue, UnityEngine.Object owner = null, DialogueProgressMode? progressMode = null, Func<int, IEnumerator> lineTransition = null, float autoReadDelayMultiplier = 1f, bool playAfterPlayerDeath = false, Action onCompleted = null)
     {
         if (dialogueUI == null || script == null)
         {
@@ -36,9 +38,21 @@ public class OfficialDialoguePlayer : MonoBehaviour
             Debug.LogError("공식 대본 또는 기존 DialogueUI 참조가 없습니다.", this);
             yield break;
         }
+        int request = ++requestSerial;
         pendingCount++;
-        while (IsPlaying || dialogueUI.IsOpen || dialogueUI.WasClosedThisFrame) yield return null;
-        pendingCount--;
+        try
+        {
+            while (IsPlaying || dialogueUI.IsOpen || dialogueUI.WasClosedThisFrame)
+            {
+                if (!isActiveAndEnabled || WasRequestCancelled(owner, request)) yield break;
+                yield return null;
+            }
+            if (!isActiveAndEnabled || WasRequestCancelled(owner, request)) yield break;
+        }
+        finally
+        {
+            pendingCount = Mathf.Max(0, pendingCount - 1);
+        }
         var selected = new List<OfficialStoryScript.Line>();
         int index = 0;
         foreach (OfficialStoryScript.Line line in script.lines)
@@ -59,8 +73,9 @@ public class OfficialDialoguePlayer : MonoBehaviour
         activeOwner = owner;
         int revision = ++playbackRevision;
         bool finished = false;
+        bool completed = false;
         bool opened = dialogueUI.TryOpenNamedSequence(texts, names, blocksGameplay,
-            () => { LastCompleted = true; finished = true; }, () => { finished = true; }, speakers, progressMode, lineTransition, autoReadDelayMultiplier);
+            () => { LastCompleted = completed = true; finished = true; }, () => { finished = true; }, speakers, progressMode, lineTransition, autoReadDelayMultiplier, playAfterPlayerDeath);
         if (!opened) finished = true;
         while (!finished) yield return null;
         if (revision != playbackRevision) yield break;
@@ -68,11 +83,21 @@ public class OfficialDialoguePlayer : MonoBehaviour
         IsPlaying = false;
         current = null;
         activeOwner = null;
+        if (completed) onCompleted?.Invoke();
     }
-    /// <summary>Timeline 취소 시 해당 요청이 연 대화만 닫고 다른 발화는 보존한다.</summary>
+    private bool WasRequestCancelled(UnityEngine.Object owner, int request)
+    {
+        if (ReferenceEquals(owner, null)) return false;
+        if (owner == null) return true;
+        return cancelledRequests.TryGetValue(owner, out int cutoff) && request <= cutoff;
+    }
+
+    /// <summary>지정 소유자가 연 대화와 그 소유자의 대기 요청을 정리한다.</summary>
     public void CancelOwned(UnityEngine.Object owner)
     {
-        if (owner == null || activeOwner != owner || !ownsDialogue) return;
+        if (owner == null) return;
+        cancelledRequests[owner] = requestSerial;
+        if (activeOwner != owner || !ownsDialogue) return;
         playbackRevision++;
         if (dialogueUI != null) dialogueUI.CancelDialogue();
         LastCompleted = false;
@@ -91,6 +116,7 @@ public class OfficialDialoguePlayer : MonoBehaviour
         StopAllCoroutines();
         IsPlaying = ownsDialogue = false;
         pendingCount = 0;
+        cancelledRequests.Clear();
         current = null;
         activeOwner = null;
         playbackRevision++;

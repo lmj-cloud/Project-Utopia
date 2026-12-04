@@ -19,6 +19,15 @@ public class Page4StoryController : MonoBehaviour
     [SerializeField] private NPCDialogue trainingReview;
     [SerializeField] private Transform exitView;
     private bool reviewCompleted;
+    [SerializeField] private Transform trainingOfficerResume;
+    [SerializeField] private Transform trainingPlayerResume;
+    private bool resumeTraining;
+    private bool memoryStarted;
+    private bool memoryCompleted;
+    private bool finishingDemo;
+    private Vector3 previousFreePosition;
+    private float freeDistance;
+    private const string MemoryHeard = "Page4WifeMemoryHeard";
     [SerializeField] private PlayerCameraController playerCamera;
     [SerializeField] private GameplayUI gameplayUI;
     [SerializeField] private ScreenEffectController effects;
@@ -57,7 +66,7 @@ public class Page4StoryController : MonoBehaviour
     [SerializeField] private Page4S13Adapter ending;
     [SerializeField] private UnityEvent onDemoCompleted = new UnityEvent();
     public int DemoCompletionCount { get; private set; }
-    public bool CanUseExit { get { return stage == Page4Stage.FreePractice && RangeBriefingCompleted; } }
+    public bool CanUseExit => stage == Page4Stage.FreePractice && RangeBriefingCompleted && memoryCompleted;
     public UnityEvent OnDemoCompleted { get { return onDemoCompleted; } }
     [SerializeField] private Page4Stage stage;
     [Header("공식 병원·훈련 대본")]
@@ -139,11 +148,81 @@ public class Page4StoryController : MonoBehaviour
         player.GetComponent<PlayerStatus>().RestoreFullStatus();
         player.GetComponent<PlayerEquipment>().RestoreEquipment(PlayerEquipmentKind.BareHands);
         gameplayUI.AcquireHidden(this);
+        bool playIntro = true;
+        yield return UtopiaSaveSession.PreparePage(UtopiaCheckpoints.Page4Hospital, player, missions,
+            RestoreExitCheckpoint, value => playIntro = value);
+        if (!playIntro)
+        {
+            if (resumeTraining) yield return OrderedTraining();
+            yield break;
+        }
         if (Page3Page4Transition.Active != null)
         {
             if (!Page3Page4Transition.Active.NotifyReady(this)) Fail("Page3 인계 불일치");
         }
         else AcceptArrival();
+    }
+    private bool RestoreExitCheckpoint(UtopiaSaveData record)
+    {
+        if ((record.checkpoint != UtopiaCheckpoints.Page4Exit && record.checkpoint != UtopiaCheckpoints.Page4Training) ||
+            exitView == null || ending == null || missions == null) return false;
+        bool exercisesCompleted = missions.IsCompleted("P4_Firearms") && missions.IsCompleted("P4_Melee");
+        reviewCompleted = missions.IsCompleted("P4_Review");
+        resumeTraining = record.checkpoint == UtopiaCheckpoints.Page4Training || !exercisesCompleted || !reviewCompleted;
+        if (resumeTraining && trainingOfficerResume == null) return false;
+
+        // 구형 슬롯이 새 벽이나 바닥 밖을 가리키면 장교와 만나는 사격장 위치에서 계속한다.
+        if (resumeTraining && !UtopiaSaveSession.IsSafeCheckpointPosition(player, player.transform.position) &&
+            !UtopiaSaveSession.TryRestoreAtCheckpointAnchor(player, trainingPlayerResume))
+            return false;
+
+        RangeTrainingEnabled = false;
+        corridorEntered = gunRangeEntered = gunRangeEscortCompleted = true;
+        HospitalCompletionCount = ArmoryArrivalCount = RangeArrivalCount = 1;
+        if (nurse != null) nurse.SetActive(false);
+        if (officer != null)
+        {
+            officer.gameObject.SetActive(true);
+            if (trainingOfficerResume != null)
+                officer.SetPositionAndRotation(trainingOfficerResume.position, trainingOfficerResume.rotation);
+        }
+        if (trainingReview != null) trainingReview.enabled = false;
+        rangeGate.SetActive(false);
+        RefreshPickups();
+        rifleTutorial.StopTutorial();
+        hospitalCamera.Priority = 0;
+        subtitle.text = "";
+        subtitle.enabled = false;
+        blackOverlay.alpha = 0;
+        RestoreRenderers();
+        if (resumeTraining)
+        {
+            stage = Page4Stage.RangeBriefing;
+            Release();
+            return true;
+        }
+        var exitSequence = ending.Sequence;
+        var interaction = player.GetComponent<PlayerInteraction>();
+        if (exitSequence == null || interaction == null) return false;
+        if (!ending.IsExitInReach(interaction) ||
+            !UtopiaSaveSession.IsSafeCheckpointPosition(player, player.transform.position))
+        {
+            // 구형 저장이 문에서 멀면 연출 범위와 실제 F 선택 범위를 모두 만족하는 문 앞에서 복원한다.
+            Transform doorView = exitSequence.doorView;
+            Transform exitAnchor = exitSequence.exitAnchor;
+            if (doorView == null || exitAnchor == null) return false;
+            Vector3 position = Vector3.Lerp(exitAnchor.position, doorView.position, .5f);
+            position.y = exitAnchor.position.y;
+            if (!UtopiaSaveSession.IsSafeCheckpointPosition(player, position)) return false;
+            Quaternion rotation = Quaternion.Euler(0f, doorView.eulerAngles.y, 0f);
+            player.GetComponent<PlayerMovement>().Teleport(position, rotation);
+            playerCamera.SynchronizeDirection(rotation);
+            if (!ending.IsExitInReach(interaction)) return false;
+        }
+        // 기존 출구 체크포인트는 이미 자유 이동을 완료한 상태로 복원한다.
+        memoryCompleted = true;
+        EnterFreePractice();
+        return true;
     }
     public void AcceptArrival()
     {
@@ -177,9 +256,13 @@ public class Page4StoryController : MonoBehaviour
         while (!conversation.CanStartDialogue) yield return null;
         conversation.StartDialogue();
         // 간호사 완료 이벤트가 다음 대화를 시작해도 이전 대화의 정리가 새 소유자를 지우지 않는다.
-        while (activeConversation == conversation && !conversationCompleted) yield return null;
+        while (activeConversation == conversation && conversation.IsDialogueInProgress && !conversationCompleted) yield return null;
         conversation.enabled = false;
-        if (activeConversation == conversation) activeConversation = null;
+        if (activeConversation == conversation)
+        {
+            activeConversation = null;
+            if (!conversationCompleted) Fail("장교 또는 간호사 대화 취소");
+        }
     }
     public void OfficerDialogueCompleted()
     {
@@ -337,58 +420,75 @@ public class Page4StoryController : MonoBehaviour
         RefreshPickups();
         while (!missions.IsCompleted("P4_Equipment")) yield return null;
         rangeGate.SetActive(false);
-        // 기존 근접 안내 대사를 이동 전에 재생하고, 장교는 플레이어 거리와 독립적으로 이동한다.
-        yield return Speak(rangeDialogue);
         missions.BeginMission("P4_Follow");
         stage = Page4Stage.OfficerWalkingToRange;
         yield return rangeWalkTimeline.Play();
-        if (!rangeWalkTimeline.Completed) { Fail("근접 훈련장 이동 취소"); yield break; }
+        if (!rangeWalkTimeline.Completed) { Fail("훈련장 입구 이동 취소"); yield break; }
         while (Vector3.Distance(player.transform.position, officer.position) > 4f) yield return null;
         missions.ReportSingle("P4_Follow");
-        yield return Speak(equipmentDialogue);
-        stage = Page4Stage.RangeBriefing;
-        RangeTrainingEnabled = true;
-        missions.BeginMission("P4_Melee");
-        rifleTutorial.BeginTutorialFromStep(1);
-        while (!missions.IsCompleted("P4_Melee")) yield return null;
-        if (rifleTutorial.CurrentStep != null && rifleTutorial.CurrentStep.action == DemoAction.Inspect)
-        {
-            while (rifleTutorial.DisplayState != TutorialManager.TutorialDisplayState.Active) yield return null;
-            rifleTutorial.Report(DemoAction.Inspect, missions);
-            while (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.Hiding) yield return null;
-        }
-        rifleTutorial.StopTutorial();
-        RangeTrainingEnabled = false;
-        stage = Page4Stage.OfficerWalkingToRange;
+        // 훈련장 입구의 두 줄을 끝낸 뒤 사격장까지 기존 안내 경로를 이어 간다.
+        yield return Speak(rangeDialogue);
+        if (stage == Page4Stage.Failed) yield break;
         yield return gunRangeWalkTimeline.Play();
         if (!gunRangeWalkTimeline.Completed) { Fail("사격장 이동 취소"); yield break; }
         gunRangeEscortCompleted = true;
         while (Vector3.Distance(player.transform.position, officer.position) > 4f) yield return null;
         gunRangeEntered = true;
         RangeArrivalCount++;
+        UtopiaSaveSession.Commit(UtopiaCheckpoints.Page4Training, player, missions, 0);
+        yield return OrderedTraining();
+    }
+
+    private IEnumerator OrderedTraining()
+    {
         stage = Page4Stage.RangeBriefing;
-        yield return rangeDialogueTimeline.Play();
-        if (!rangeDialogueTimeline.Completed) { Fail("사격장 대화 취소"); yield break; }
-        RangeTrainingEnabled = true;
-        missions.BeginMission("P4_Firearms");
-        rifleTutorial.BeginTutorialFromStep(3);
-        while (!missions.IsCompleted("P4_Firearms")) yield return null;
-        // 훈련의 실제 처치 완료를 기존 TutorialManager 성공 보고로 연결한다.
-        if (rifleTutorial.CurrentStep != null && rifleTutorial.CurrentStep.action == DemoAction.Inspect)
+        if (!missions.IsCompleted("P4_Firearms"))
         {
-            while (rifleTutorial.DisplayState != TutorialManager.TutorialDisplayState.Active) yield return null;
-            rifleTutorial.Report(DemoAction.Inspect, missions);
-            while (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.Hiding) yield return null;
+            yield return rangeDialogueTimeline.Play();
+            if (!rangeDialogueTimeline.Completed || !officialDialogue.LastCompleted)
+            { Fail("사격 안내 대화 취소"); yield break; }
+            yield return RunTrainingMission("P4_Firearms", 1);
+            yield return officialDialogue.Play(14, true, 1, 1, this, DialogueProgressMode.Auto);
+            if (!officialDialogue.LastCompleted) { Fail("사격 완료 대화 취소"); yield break; }
+            SaveTrainingProgress();
         }
+        if (!missions.IsCompleted("P4_Melee"))
+        {
+            yield return officialDialogue.Play(14, true, 2, 1, this, DialogueProgressMode.Auto);
+            if (!officialDialogue.LastCompleted) { Fail("근접 안내 대화 취소"); yield break; }
+            yield return RunTrainingMission("P4_Melee", 3);
+            yield return officialDialogue.Play(14, true, 3, 1, this, DialogueProgressMode.Auto);
+            if (!officialDialogue.LastCompleted) { Fail("근접 완료 대화 취소"); yield break; }
+            SaveTrainingProgress();
+        }
+        if (!missions.IsCompleted("P4_Review"))
+        {
+            stage = Page4Stage.TrainingReview;
+            missions.BeginMission("P4_Review");
+            reviewCompleted = false;
+            trainingReview.enabled = true;
+            while (!reviewCompleted) yield return null;
+            trainingReview.enabled = false;
+            SaveTrainingProgress();
+        }
+        yield return TrainingTimePassage();
+    }
+
+    private IEnumerator RunTrainingMission(string mission, int firstTutorialStep)
+    {
+        RangeTrainingEnabled = true;
+        missions.BeginMission(mission);
+        rifleTutorial.BeginTutorialRange(firstTutorialStep, firstTutorialStep + 1);
+        while (!missions.IsCompleted(mission)) yield return null;
+        // 표적을 모두 처치하면 기존 후속 대화를 준비한다. 이미 확정된 닫힘만 끝까지 표시한다.
+        while (rifleTutorial.DisplayState == TutorialManager.TutorialDisplayState.Hiding) yield return null;
         rifleTutorial.StopTutorial();
         RangeTrainingEnabled = false;
-        stage = Page4Stage.TrainingReview;
-        missions.BeginMission("P4_Review");
-        reviewCompleted = false;
-        trainingReview.enabled = true;
-        while (!reviewCompleted) yield return null;
-        trainingReview.enabled = false;
-        yield return TrainingTimePassage();
+    }
+
+    private void SaveTrainingProgress()
+    {
+        UtopiaSaveSession.Commit(UtopiaCheckpoints.Page4Training, player, missions, 0, refresh: true);
     }
 
     public void TrainingReviewCompleted()
@@ -418,15 +518,52 @@ public class Page4StoryController : MonoBehaviour
         yield return new WaitForSeconds(.8f);
         yield return effects.Fade(Color.black, 1f);
         subtitle.text = "";
-        yield return officialDialogue.Play(14, true, 4, 1, this, DialogueProgressMode.Manual);
-        if (!officialDialogue.LastCompleted) { Fail("시간 경과 독백 취소"); yield break; }
         yield return effects.Fade(Color.black, 0f);
         effects.Release(this);
         ownsEffects = false;
+        memoryCompleted = player.CheckpointStory != null && player.CheckpointStory.HasFlag(MemoryHeard);
+        EnterFreePractice();
+    }
+
+    private void EnterFreePractice()
+    {
         RangeBriefingCompleted = true;
         stage = Page4Stage.FreePractice;
+        previousFreePosition = player.transform.position;
+        freeDistance = 0f;
         Release();
+        if (memoryCompleted) OpenExitObjective(false);
+    }
+
+    private void ObserveFreeWalking()
+    {
+        Vector3 position = player.transform.position;
+        if (player.CanControlPlayer)
+            freeDistance += Vector3.ProjectOnPlane(position - previousFreePosition, Vector3.up).magnitude;
+        previousFreePosition = position;
+        if (freeDistance < .35f || officialDialogue.IsBusy) return;
+        memoryStarted = true;
+        StartCoroutine(PlayWifeMemory());
+    }
+
+    private IEnumerator PlayWifeMemory()
+    {
+        bool accepted = false;
+        yield return officialDialogue.Play(15, false, 0, 1, this, DialogueProgressMode.Auto,
+            onCompleted: () => accepted = true);
+        memoryStarted = false;
+        if (!accepted || stage != Page4Stage.FreePractice) yield break;
+        memoryCompleted = true;
+        if (player.CheckpointStory != null) player.CheckpointStory.SetFlag(MemoryHeard);
+        OpenExitObjective(true);
+    }
+
+    private void OpenExitObjective(bool refreshCheckpoint)
+    {
+        // 기억을 듣고 문을 사용할 수 있는 같은 시점에 미션 UI도 갱신한다.
+        if (ending != null) ending.RefreshExitAvailability();
         missions.BeginMission("P4_Exit");
+        UtopiaSaveSession.Commit(UtopiaCheckpoints.Page4Exit, player, missions, 0, refresh: refreshCheckpoint);
     }
     public void GunRangeArrived()
     {
@@ -474,6 +611,7 @@ public class Page4StoryController : MonoBehaviour
     {
         if (stage == Page4Stage.RiflePickupTutorial || stage == Page4Stage.OfficerWalkingToRange ||
             stage == Page4Stage.RangeBriefing || stage == Page4Stage.FreePractice) RefreshPickups();
+        if (stage == Page4Stage.FreePractice && !memoryCompleted && !memoryStarted) ObserveFreeWalking();
     }
     private void RefreshPickups()
     {
@@ -513,7 +651,6 @@ public class Page4StoryController : MonoBehaviour
             if (rifleTutorial.DisplayState != TutorialManager.TutorialDisplayState.Hiding) return false;
         }
         stage = Page4Stage.S13Starting;
-        missions.ReportSingle("P4_Exit");
         WeaponAssaultRifle weapon = player.GetComponent<PlayerEquipment>().CurrentWeapon;
         if (weapon != null) weapon.CancelWeaponActions();
         player.GetComponent<PlayerMeleeCombat>().CancelActions();
@@ -536,7 +673,8 @@ public class Page4StoryController : MonoBehaviour
     }
     public void S13Ready()
     {
-        if (stage != Page4Stage.S13Playing || DemoCompletionCount != 0) return;
+        if (stage != Page4Stage.S13Playing || DemoCompletionCount != 0 || finishingDemo) return;
+        finishingDemo = true;
         StartCoroutine(CompleteDemo());
     }
     private IEnumerator CompleteDemo()
@@ -549,14 +687,24 @@ public class Page4StoryController : MonoBehaviour
         ending.ReleaseWhite();
         effects.Release(this);
         ownsEffects = false;
+        yield return officialDialogue.Play(16, true, 3, 1, this, DialogueProgressMode.Manual);
+        if (!officialDialogue.LastCompleted) { Fail("출구 마지막 대화 취소"); yield break; }
+        missions.ReportSingle("P4_Exit");
         stage = Page4Stage.DemoCompleted;
         DemoCompletionCount++;
         gameplayUI.ShowDemoEnd();
+        UtopiaSaveSession.MarkCompleted();
         onDemoCompleted.Invoke();
     }
     public void S13Cancelled()
     {
-        if (isActiveAndEnabled && (stage == Page4Stage.S13Starting || stage == Page4Stage.S13Playing)) Fail("S13 취소. 데모 완료를 요청하지 않습니다.");
+        if (!isActiveAndEnabled || finishingDemo ||
+            (stage != Page4Stage.S13Starting && stage != Page4Stage.S13Playing)) return;
+        // 취소 시 진행 플래그를 찍기 전 상태로 돌아가므로 같은 출입구에서 재시도할 수 있다.
+        stage = Page4Stage.FreePractice;
+        if (objective != null) objective.enabled = true;
+        RestoreRenderers();
+        Release();
     }
     private void Release()
     {
@@ -593,6 +741,7 @@ public class Page4StoryController : MonoBehaviour
     }
     private void OnDisable()
     {
+        if (officialDialogue != null) officialDialogue.CancelOwned(this);
         StopAllCoroutines();
         foreach (PageTimelineSequence timeline in new[] { officerLockerTimeline, hospitalIntroTimeline, hospitalDoorTimeline, nurseEntryTimeline, nurseDialogueTimeline, nurseExitTimeline, officerEntryTimeline, officerGreetingTimeline, lossTimeline, armoryWalkTimeline, armoryDialogueTimeline, equipmentTimeline, rangeWalkTimeline, gunRangeWalkTimeline, rangeDialogueTimeline, rehabilitationTimeline, endingFadeTimeline })
             if (timeline != null) timeline.Cancel();

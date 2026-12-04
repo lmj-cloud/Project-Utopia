@@ -43,5 +43,8 @@ public sealed class Page4DialogueShadow : MonoBehaviour
 
         if (shadowText.text != dialogueText.text)
             shadowText.text = dialogueText.text;
+
+        if (shadowText.lineSpacing != dialogueText.lineSpacing)
+            shadowText.lineSpacing = dialogueText.lineSpacing;
     }
 }

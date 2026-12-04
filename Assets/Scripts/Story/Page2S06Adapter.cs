@@ -23,7 +23,6 @@ public class Page2S06Adapter : MonoBehaviour
     private float crowdVolume;
     private bool running;
     private bool sawPlaying;
-    private double maximumTime;
     public int SignalStep { get; private set; }
     public int StartCount { get; private set; }
     public int CompletionCount { get; private set; }
@@ -33,7 +32,8 @@ public class Page2S06Adapter : MonoBehaviour
     {
         get { return isActiveAndEnabled && sequence != null && director != null && director.playableAsset != null &&
             cinematicCamera != null && player != null && opponent != null && starterSound != null &&
-            starterSound.clip != null && approachSound != null && approachSound.clip != null && ringing != null && ringing.clip != null; }
+            starterSound.clip != null && presentation != null && presentation.Director != null &&
+            presentation.Director.playableAsset != null; }
     }
 
     private void OnEnable()
@@ -43,10 +43,7 @@ public class Page2S06Adapter : MonoBehaviour
 
     private void OriginalTimelineStarted(PlayableDirector source)
     {
-        // 원본의 선행 White Fade가 끝나 실제 Director가 시작한 프레임에 편집용 Track을 동기화한다.
-        if (!running || presentation == null || !presentation.IsRunning) return;
-        presentation.Director.time = 0;
-        presentation.Director.Evaluate();
+        if (running) sawPlaying = true;
     }
 
     public bool Begin()
@@ -54,7 +51,6 @@ public class Page2S06Adapter : MonoBehaviour
         if (!IsReady || running || CompletionCount != 0 || sequence.IsRunning) return false;
         running = true;
         SignalStep = 0;
-        maximumTime = 0;
         sawPlaying = false;
         sequence.Play();
         if (!sequence.IsRunning) { running = false; return false; }
@@ -66,17 +62,10 @@ public class Page2S06Adapter : MonoBehaviour
         if (!running) return;
         StartCount++;
         if (crowd != null) crowdVolume = crowd.volume;
-        // 원본 S06은 그대로 실행하고 Page2 전용 Track이 시청각 연출을 담당한다.
-        if (presentation == null || !presentation.Begin()) { SequenceCancelled(); return; }
+        // Page2 전용 Timeline을 한 번만 시작해 첫 신호탄과 1인칭 전환을 맞춘다.
+        if (!presentation.Begin()) { sequence.Cancel(); return; }
         // Page2의 첫 신호탄 클립과 같은 시작 프레임에 1인칭 화면을 잡는다.
         if (traumaPerspective != null) traumaPerspective.BeginImpact();
-    }
-
-    private void Update()
-    {
-        if (!running) return;
-        if (director.state == PlayState.Playing) sawPlaying = true;
-        maximumTime = Math.Max(maximumTime, director.time);
     }
 
     public void StarterShot()
@@ -96,11 +85,13 @@ public class Page2S06Adapter : MonoBehaviour
     public void SequenceCompleted()
     {
         if (!running) return;
-        bool valid = sawPlaying && SignalStep == 5 && maximumTime >= director.playableAsset.duration - .15;
+        // Director는 정지할 때 time을 초기화할 수 있다. 마지막 Signal 수신과 정상 종료로 완료를 확인한다.
+        bool valid = sawPlaying && SignalStep == 5;
         Cleanup();
         if (!valid)
         {
-            Debug.LogError("Page2 S06: Timeline 종료/Signal 순서를 확인하지 못해 진행하지 않습니다.", this);
+            if (traumaPerspective != null) traumaPerspective.Restore();
+            Debug.LogError($"Page2 S06: Timeline 재생 {sawPlaying}, 마지막 수신 Signal 단계 {SignalStep}/5.", this);
             Cancelled?.Invoke();
             return;
         }

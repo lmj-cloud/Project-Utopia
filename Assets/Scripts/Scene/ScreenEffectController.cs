@@ -68,6 +68,15 @@ public class ScreenEffectController : MonoBehaviour
     public bool IsRunning => running;
     public bool IsReady => isActiveAndEnabled && fadeImage != null && fadeGroup != null;
 
+    /// <summary>진행 중인 연출이 없을 때 화면 덮개와 입력 차단만 즉시 해제한다.</summary>
+    internal bool TryClearIdleFade()
+    {
+        if (!IsReady || running || leaseOwner != null || routine != null) return false;
+        fadeGroup.alpha = 0f;
+        fadeGroup.blocksRaycasts = false;
+        return true;
+    }
+
     /// <summary>
     /// 화면을 검은색으로 가리는 페이드를 요청한다.
     /// </summary>

@@ -20,8 +20,15 @@ public class Page1RingTransition : MonoBehaviour
     [SerializeField] private Capstone.Direction.DirectionSequence doorSequence;
     [SerializeField] private Capstone.Direction.DirectionScreen doorScreen;
     [SerializeField] private UnityEngine.UI.Image transitionImage;
+    [SerializeField] private Page1OfficialStory officialStory;
     private bool isWhiteHandoffArmed;
-    private bool usesWhiteHandoff;
+    private bool usesDoorHandoff;
+    private bool triggerWasEnabled;
+    private float previousAlpha;
+    private bool previousRaycasts;
+    private Color previousColor;
+    private Sprite previousSprite;
+    private Material previousMaterial;
 
     public static Page1RingTransition Active { get; private set; }
     public bool IsTransitioning { get; private set; }
@@ -56,7 +63,7 @@ public class Page1RingTransition : MonoBehaviour
         doorSequence.screen = null;
     }
 
-    /// <summary>기존 StartArenaShot Signal의 Page1 전용 수신점. 시간은 Timeline에서 편집한다.</summary>
+    /// <summary>기존 StartArenaShot Signal에서 완전 가림만 인수한다. 실제 로드는 대사 완료가 결정한다.</summary>
     public void LoadPage2FromTimeline()
     {
         if (!useDoorTimeline || !isWhiteHandoffArmed || IsTransitioning || Active != null ||
@@ -65,6 +72,7 @@ public class Page1RingTransition : MonoBehaviour
         if (doorScreen == null || doorScreen.overlay == null || doorScreen.overlay.color.a < .999f)
         {
             CancelDoorHandoff();
+            s03.Cancel();
             return;
         }
         BeginSceneTransition(true);
@@ -84,64 +92,94 @@ public class Page1RingTransition : MonoBehaviour
         isWhiteHandoffArmed = false;
     }
 
-    private void BeginSceneTransition(bool whiteHandoff)
+    private void BeginSceneTransition(bool doorHandoff)
     {
         if (IsTransitioning || Active != null) return;
         if (screenEffects == null || !screenEffects.IsReady || blackOverlay == null ||
-            player == null || playerCamera == null || (whiteHandoff && transitionImage == null) ||
+            player == null || playerCamera == null || (doorHandoff && (transitionImage == null ||
+                officialStory == null || !officialStory.CanPresentDeparture(player, gameplayUI, screenEffects, blackOverlay))) ||
             !Application.CanStreamedLevelBeLoaded(destinationScene))
         {
             Debug.LogError("Page1 링 전환: Fade 참조와 Page2 Build 등록을 확인하세요.", this);
+            if (doorHandoff) CancelSourceDoor();
             return;
         }
-        if (!screenEffects.TryAcquire(this)) return;
-        ownsEffects = true;
-        usesWhiteHandoff = whiteHandoff;
-        if (usesWhiteHandoff)
+        if (!screenEffects.TryAcquire(this))
         {
-            // 같은 Sprite·색의 기존 인계용 화면을 먼저 덮어 씬 해제 중에도 Page1이 노출되지 않게 한다.
-            transitionImage.sprite = doorScreen.overlay.sprite;
-            transitionImage.material = doorScreen.overlay.material;
-            transitionImage.color = doorScreen.overlay.color;
-            blackOverlay.alpha = 1f;
-            blackOverlay.blocksRaycasts = true;
+            if (doorHandoff) CancelSourceDoor();
+            return;
         }
+        ownsEffects = true;
+        usesDoorHandoff = doorHandoff;
         Active = this;
         IsTransitioning = true;
         TriggerCount++;
+        previousAlpha = blackOverlay.alpha;
+        previousRaycasts = blackOverlay.blocksRaycasts;
         player.AcquireControlLock(this);
         player.AcquireMovementSimulationLock(this);
         playerCamera.AcquireTargetControl(this);
         if (gameplayUI != null) gameplayUI.AcquireHidden(this);
-        GetComponent<Collider>().enabled = false;
-        // 기존 인계용 화면만 씬 경계를 넘긴다. 기존 Player/Camera는 Page1과 함께 해제된다.
-        transform.SetParent(null, true);
-        DontDestroyOnLoad(gameObject);
-        if (usesWhiteHandoff)
+        Collider trigger = GetComponent<Collider>();
+        triggerWasEnabled = trigger.enabled;
+        trigger.enabled = false;
+        if (usesDoorHandoff)
         {
-            // 인계 화면과 자기 잠금을 확보한 뒤, 아직 활성 상태인 원본 연출을 정리한다.
-            // 씬 언로드의 OnDisable에서 오디오 Coroutine을 시작하는 것을 방지한다.
+            previousSprite = transitionImage.sprite;
+            previousMaterial = transitionImage.material;
+            previousColor = transitionImage.color;
+            // 원본의 흰 화면을 걷기 전에 불투명한 검정 화면을 준비한다.
+            transitionImage.sprite = null;
+            transitionImage.material = null;
+            transitionImage.color = Color.black;
+            blackOverlay.alpha = 1f;
+            blackOverlay.blocksRaycasts = true;
             RestoreDoorScreen();
-            s03.Cancel();
+            // 대사를 기다리는 동안 원본 S03의 타임아웃과 카메라가 동작하지 않게 한다.
+            s03.StopForDoorHandoff();
         }
         StartCoroutine(LoadPage2());
     }
 
     private IEnumerator LoadPage2()
     {
-        // Signal 인계는 이미 완전히 흰 상태이므로 추가 고정 시간이나 Fade를 기다리지 않는다.
-        if (!usesWhiteHandoff) yield return screenEffects.Fade(Color.black, 1f);
+        if (usesDoorHandoff)
+        {
+            // 완전 암전이 먼저 렌더링된 뒤 기존 수동 대사 UI를 연다.
+            yield return null;
+            yield return officialStory.PlayCoveredDeparture();
+            if (!officialStory.ReadyToLoad)
+            {
+                AbortBeforeLoad();
+                yield break;
+            }
+        }
+        else yield return screenEffects.Fade(Color.black, 1f);
+
         CoverageAtLoad = blackOverlay.alpha;
-        if (usesWhiteHandoff) CoverageAtLoad *= transitionImage.color.a;
-        if (CoverageAtLoad < 0.999f) { Fail("화면이 완전히 덮이지 않아 로드를 중단했습니다."); yield break; }
+        if (usesDoorHandoff) CoverageAtLoad *= transitionImage.color.a;
+        if (CoverageAtLoad < 0.999f)
+        {
+            Debug.LogError("Page1 → Page2: 화면이 완전히 덮이지 않아 로드를 중단했습니다.", this);
+            AbortBeforeLoad();
+            yield break;
+        }
         AsyncOperation loading = SceneManager.LoadSceneAsync(destinationScene, LoadSceneMode.Single);
-        if (loading == null) { Fail("Page2 비동기 로드를 시작하지 못했습니다."); yield break; }
+        if (loading == null)
+        {
+            Debug.LogError("Page1 → Page2: 비동기 로드를 시작하지 못했습니다.", this);
+            AbortBeforeLoad();
+            yield break;
+        }
+        if (usesDoorHandoff) officialStory.CommitDeparture();
         LoadCount++;
+        transform.SetParent(null, true);
+        DontDestroyOnLoad(gameObject);
         yield return loading;
         float deadline = Time.realtimeSinceStartup + readinessTimeout;
         while (receiver == null && Time.realtimeSinceStartup < deadline) yield return null;
         if (receiver == null) { Fail("Page2 Player/Camera/NavMesh 준비가 확인되지 않았습니다. 덮인 화면을 유지합니다."); yield break; }
-        yield return screenEffects.Fade(usesWhiteHandoff ? Color.white : Color.black, 0f);
+        yield return screenEffects.Fade(Color.black, 0f);
         Page2StoryController readyReceiver = receiver;
         ReleaseOwnLocks();
         screenEffects.Release(this);
@@ -149,6 +187,39 @@ public class Page1RingTransition : MonoBehaviour
         Active = null;
         readyReceiver.ArrivalRevealed();
         Destroy(gameObject);
+    }
+
+    private void CancelSourceDoor()
+    {
+        RestoreDoorScreen();
+        if (s03 != null) s03.Cancel();
+        if (officialStory != null) officialStory.CancelDeparture();
+    }
+
+    private void AbortBeforeLoad()
+    {
+        if (usesDoorHandoff)
+        {
+            CancelSourceDoor();
+            if (transitionImage != null)
+            {
+                transitionImage.sprite = previousSprite;
+                transitionImage.material = previousMaterial;
+                transitionImage.color = previousColor;
+            }
+        }
+        if (blackOverlay != null)
+        {
+            blackOverlay.alpha = previousAlpha;
+            blackOverlay.blocksRaycasts = previousRaycasts;
+        }
+        Collider trigger = GetComponent<Collider>();
+        if (trigger != null) trigger.enabled = triggerWasEnabled;
+        ReleaseOwnLocks();
+        if (ownsEffects && screenEffects != null) screenEffects.Release(this);
+        ownsEffects = false;
+        IsTransitioning = false;
+        if (Active == this) Active = null;
     }
 
     public bool NotifyPage2Ready(Page2StoryController ready)
@@ -174,6 +245,7 @@ public class Page1RingTransition : MonoBehaviour
 
     private void OnDisable()
     {
+        if (IsTransitioning && LoadCount == 0) AbortBeforeLoad();
         RestoreDoorScreen();
         ReleaseOwnLocks();
         if (ownsEffects && screenEffects != null) screenEffects.Release(this);

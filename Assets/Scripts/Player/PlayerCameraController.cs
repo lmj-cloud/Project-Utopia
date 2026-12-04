@@ -148,8 +148,9 @@ public class PlayerCameraController : MonoBehaviour
         if (!LookEnabled || !isActiveAndEnabled || IsStoryFirstPerson)
             return;
 
-        yaw = Mathf.Repeat(yaw + mouseDelta.x * mouseSensitivity, 360f);
-        float pitchDelta = mouseDelta.y * mouseSensitivity;
+        float sensitivity = mouseSensitivity * UtopiaUserSettings.MouseSensitivity;
+        yaw = Mathf.Repeat(yaw + mouseDelta.x * sensitivity, 360f);
+        float pitchDelta = mouseDelta.y * sensitivity;
         if (!invertY)
             pitchDelta = -pitchDelta;
 

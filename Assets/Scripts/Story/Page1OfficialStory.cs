@@ -1,7 +1,8 @@
 using System.Collections;
 using UnityEngine;
+using UnityEngine.Events;
 
-/// <summary>원본 S03을 수정하지 않고 공식 출발 대사와 도착 대사를 문 이벤트 앞뒤에 연결한다.</summary>
+/// <summary>완전 암전 상태의 가족 대사를 기존 현관 출발과 경기장 인계에 연결한다.</summary>
 public class Page1OfficialStory : MonoBehaviour
 {
     [SerializeField] private MissionController missions;
@@ -9,7 +10,15 @@ public class Page1OfficialStory : MonoBehaviour
     [SerializeField] private S03PlayerIntegration arrival;
     [SerializeField] private InteractableObject door;
     [SerializeField] private Page1TutorialBridge tutorialBridge;
+    [SerializeField] private PlayerController player;
+    [SerializeField] private GameplayUI gameplayUI;
+    [SerializeField] private ScreenEffectController departureEffects;
+    [SerializeField] private CanvasGroup departureCover;
+    [SerializeField] private UnityEvent onDepartureFamilyVoice = new UnityEvent();
     private bool departing;
+    private bool departureCommitted;
+    private bool hasRequestedFamilyVoice;
+    private int completedDepartureLines;
 
     private void Awake()
     {
@@ -20,32 +29,93 @@ public class Page1OfficialStory : MonoBehaviour
     private void LateUpdate()
     {
         // 진행 중인 외부 상호작용 토큰은 S03/씬 전환 완료까지 보존한다.
-        if (door == null || departing || arrival.IsRunning) return;
-        door.enabled = !arrival.HasCompleted && tutorialBridge != null && tutorialBridge.HasCompletedFamilyTutorial;
+        if (door == null || arrival == null || arrival.IsRunning) return;
+        if (departing && door.IsExternalInteractionPending) return;
+        departing = false;
+        door.enabled = !departureCommitted && !arrival.HasCompleted &&
+            tutorialBridge != null && tutorialBridge.HasCompletedFamilyTutorial;
     }
     public void UseDoor()
     {
-        if (tutorialBridge == null || !tutorialBridge.HasCompletedFamilyTutorial)
+        if (door == null || !door.IsExternalInteractionPending) return;
+        if (arrival == null || tutorialBridge == null || !tutorialBridge.HasCompletedFamilyTutorial)
         {
-            if (door != null) door.CancelExternalInteraction();
+            door.CancelExternalInteraction();
             return;
         }
-        if (departing || arrival.IsRunning || arrival.HasCompleted || !door.IsExternalInteractionPending) return;
+        if (departing || departureCommitted || arrival.IsRunning || arrival.HasCompleted) return;
         departing = true;
-        StartCoroutine(Depart());
-    }
-    private IEnumerator Depart()
-    {
-        yield return dialogue.Play(3, true, 0, 2);
-        if (!dialogue.LastCompleted) { departing = false; door.CancelExternalInteraction(); yield break; }
-        // DialogueUI가 닫힌 프레임의 입력 보호가 끝난 뒤 기존 S03 진입 API를 호출한다.
-        yield return null;
         arrival.BeginFromDoor();
-        if (!arrival.IsRunning) { departing = false; door.CancelExternalInteraction(); }
-        else if (missions != null) missions.ReportSingle("P1_Exit");
+        if (!arrival.IsRunning) CancelDeparture();
     }
+
+    internal bool CanPresentDeparture(PlayerController owner, GameplayUI hud, ScreenEffectController effects, CanvasGroup cover)
+    {
+        return departing && !departureCommitted && door != null && door.IsExternalInteractionPending &&
+            dialogue != null && player == owner && gameplayUI == hud &&
+            departureEffects == effects && departureCover == cover;
+    }
+
+    internal IEnumerator PlayCoveredDeparture()
+    {
+        // 취소 후 다시 출발하면 이미 확인한 문장은 건너뛴다.
+        dialogue.LinePresented += DepartureLinePresented;
+        try
+        {
+            while (departing && completedDepartureLines < 2)
+            {
+                bool accepted = false;
+                yield return dialogue.Play(3, true, completedDepartureLines, 1, this, DialogueProgressMode.Manual,
+                    onCompleted: () => accepted = true);
+                if (!accepted) yield break;
+                completedDepartureLines++;
+            }
+        }
+        finally
+        {
+            dialogue.LinePresented -= DepartureLinePresented;
+        }
+    }
+
+    internal bool ReadyToLoad => departing && !departureCommitted && completedDepartureLines == 2 &&
+        door != null && door.IsExternalInteractionPending;
+
+    private void DepartureLinePresented(OfficialStoryScript.Line line)
+    {
+        if (hasRequestedFamilyVoice || line.section != 3 || line.speaker != "가족") return;
+        hasRequestedFamilyVoice = true;
+        onDepartureFamilyVoice.Invoke();
+    }
+
+    internal void CommitDeparture()
+    {
+        if (!ReadyToLoad) return;
+        departureCommitted = true;
+        if (missions != null) missions.ReportSingle("P1_Exit");
+        door.CompleteExternalInteraction();
+    }
+
+    internal void CancelDeparture()
+    {
+        if (departureCommitted) return;
+        departing = false;
+        if (dialogue != null) dialogue.CancelOwned(this);
+        if (door != null) door.CancelExternalInteraction();
+    }
+
     public void Arrived()
     {
-        if (arrival.HasCompleted) StartCoroutine(dialogue.Play(3, true, 2, 1));
+        if (arrival.HasCompleted) departing = false;
     }
+
+    private void OnDisable()
+    {
+        if (dialogue != null)
+        {
+            dialogue.LinePresented -= DepartureLinePresented;
+            dialogue.CancelOwned(this);
+        }
+        if (departing && !departureCommitted) CancelDeparture();
+    }
+
 }

@@ -19,7 +19,8 @@ public enum CombatActionKind
     MmaComboPunch = 9,
     KnifeSlashRight = 10,
     KnifeSlashLeft = 11,
-    KnifeDoubleStep = 12
+    KnifeDoubleStep = 12,
+    MmaUppercut = 13
 }
 
 /// <summary>
@@ -41,6 +42,8 @@ public class CombatAnimationProfile : ScriptableObject
         [HideInInspector] public Motion appliedMotion;
         public AnimationClip[] requiredClips = new AnimationClip[0];
         [Min(0.1f)] public float timeoutSeconds = 4f;
+        [Tooltip("다음 MMA 공격을 연결할 클립 시점. 0이면 플레이어의 기본 콤보 설정을 사용합니다.")]
+        [Range(0f, 1f)] public float comboLinkOverride;
         // UMotion 원본 Event를 변경하지 않고 현재 공격 State의 시간으로 타격을 소비한다.
         public float[] normalizedHitTimes = new float[0];
     }

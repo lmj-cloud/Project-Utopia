@@ -7,6 +7,7 @@ using UnityEngine.InputSystem;
 /// </summary>
 public class QuickSlotWheelUI : MonoBehaviour
 {
+    [SerializeField] private CommonUiAudio commonAudio;
     [Serializable]
     private class WheelSlot
     {
@@ -76,6 +77,7 @@ public class QuickSlotWheelUI : MonoBehaviour
         if (canvas.renderMode == RenderMode.ScreenSpaceCamera && canvas.worldCamera != null)
             screen = canvas.worldCamera.pixelRect;
         Mouse.current.WarpCursorPosition(screen.center);
+        if (commonAudio != null) commonAudio.Play(CommonUiCue.Open);
         return true;
     }
 
@@ -187,7 +189,16 @@ public class QuickSlotWheelUI : MonoBehaviour
             Debug.Log($"[QuickSlot] 선택한 아이템: {selectedItem.ItemName}", this);
         }
         if (selected < 0 || itemUse == null) return false;
-        return itemUse.TryUseEquippedItem(selected);
+        if (!itemUse.TryUseEquippedItem(selected)) return false;
+        if (commonAudio != null) commonAudio.Play(CommonUiCue.Confirm);
+        return true;
+    }
+
+    public void CancelFromInput()
+    {
+        if (!IsOpen) return;
+        Cancel();
+        if (commonAudio != null) commonAudio.Play(CommonUiCue.Cancel);
     }
 
     /// <summary>

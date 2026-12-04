@@ -49,13 +49,20 @@ public class PlayerCombatActions : MonoBehaviour
     private bool hasBufferedMmaAttack;
     [Header("MMA 3단계 콤보")]
     [SerializeField] private bool useThreeStageCombo;
+    [SerializeField] private bool lockMovementDuringMmaCombo;
     [SerializeField, Min(0f)] private float comboFinisherRecoverySeconds = 0.6f;
     [SerializeField, Range(0f, 1f)] private float comboPunchDamageMultiplier = 0.5f;
     private int nextMmaStage;
     private int comboStrikeMask;
     private int lastComboStrikeFrame = -1;
     private float mmaRecoveryUntil;
+    private float mmaMovementRecoveryUntil;
     public bool IsMmaComboPunch { get { return action == CombatActionKind.MmaComboPunch; } }
+    private bool IsMmaFinisher { get { return IsMmaComboPunch || action == CombatActionKind.MmaUppercut; } }
+    private bool UsesUppercutCombo
+    {
+        get { return useThreeStageCombo && profile != null && profile.GetBinding(CombatActionKind.MmaUppercut) != null; }
+    }
     public bool IsMmaRecovering { get { return Time.time < mmaRecoveryUntil; } }
     private float lastMmaCompletedAt = float.NegativeInfinity;
     private bool mmaAttackHeld;
@@ -70,6 +77,26 @@ public class PlayerCombatActions : MonoBehaviour
     }
     public Vector3 MmaAttackFacingDirection { get { return mmaAttackFacing; } }
     public bool HasBufferedMmaAttack { get { return hasBufferedMmaAttack; } }
+    internal bool BlocksMmaMovement
+    {
+        get
+        {
+            return lockMovementDuringMmaCombo && isActiveAndEnabled && controller != null && controller.CanUseMma &&
+                equipment != null && equipment.CurrentKind == PlayerEquipmentKind.Gloves &&
+                (hasPendingMmaStart || (isRunning && IsMmaPunch()) || Time.time < mmaMovementRecoveryUntil);
+        }
+    }
+
+    internal int ActiveBoxingStage
+    {
+        get
+        {
+            if (!isRunning || !IsMmaPunch() || IsMmaComboPunch) return 0;
+            if (action == CombatActionKind.MmaLeftPunch) return 1;
+            if (action == CombatActionKind.MmaRightPunch) return 2;
+            return 3;
+        }
+    }
 
     /// <summary>입력 잠금으로 Update가 조기 종료되어도 버튼 해제를 확인한다.</summary>
     public void SetMmaAttackHeld(bool held)
@@ -82,11 +109,13 @@ public class PlayerCombatActions : MonoBehaviour
     public void TryMmaHeldAttack()
     {
         if (!mmaAttackHeld || requireMmaRelease || hasPendingMmaStart) return;
+        // 단발 어퍼컷 프로필에서는 새 클릭마다 한 단계씩 진행한다.
+        if (UsesUppercutCombo) return;
         if (isRunning)
         {
             float progress;
             if (!IsMmaPunch() || !hasConsumedHit || !TryGetMmaProgress(out progress) ||
-                progress < comboLinkNormalizedTime) return;
+                progress < CurrentMmaLinkTime()) return;
         }
         // 짧은 회복 쿨다운은 누른 채 기다릴 수 있다. 준비 전에는 새 예약 번호도 발급하지 않는다.
         if (!isRunning && (melee == null || !melee.CanBeginExternalAction)) return;
@@ -104,7 +133,7 @@ public class PlayerCombatActions : MonoBehaviour
         if (isRunning)
         {
             float progress;
-            if (!IsMmaPunch() || !CanContinueAction || hasBufferedMmaAttack ||
+            if (!IsMmaPunch() || action == CombatActionKind.MmaUppercut || !CanContinueAction || hasBufferedMmaAttack ||
                 !TryGetMmaProgress(out progress) || progress < comboBufferStart || progress > comboBufferEnd) return false;
             hasBufferedMmaAttack = true;
             bufferedMmaUntil = Time.unscaledTime + comboInputBufferSeconds;
@@ -125,12 +154,35 @@ public class PlayerCombatActions : MonoBehaviour
         bufferedMmaUntil = 0f;
         nextMmaStage = 0;
         lastMmaCompletedAt = float.NegativeInfinity;
+        if (lockMovementDuringMmaCombo)
+        {
+            mmaRecoveryUntil = 0f;
+            mmaMovementRecoveryUntil = 0f;
+        }
     }
 
     private bool IsMmaPunch()
     {
         return target == null && startedEquipment == PlayerEquipmentKind.Gloves &&
-            (action == CombatActionKind.MmaLeftPunch || action == CombatActionKind.MmaRightPunch || IsMmaComboPunch);
+            (action == CombatActionKind.MmaLeftPunch || action == CombatActionKind.MmaRightPunch || IsMmaFinisher);
+    }
+
+    private float CurrentMmaLinkTime()
+    {
+        CombatAnimationProfile.Binding binding = profile != null ? profile.GetBinding(action) : null;
+        if (binding != null && binding.comboLinkOverride > 0f) return binding.comboLinkOverride;
+        return comboLinkNormalizedTime;
+    }
+
+    /// <summary>현재 요청과 실제 Animator 상태가 일치할 때 타격 손의 잔상에 재생 시점을 전달한다.</summary>
+    public bool TryGetBoxingPunchProgress(out int stage, out float normalizedTime)
+    {
+        stage = 0;
+        normalizedTime = 0f;
+        int activeStage = ActiveBoxingStage;
+        if (activeStage == 0 || !CanContinueAction || !TryGetMmaProgress(out normalizedTime)) return false;
+        stage = activeStage;
+        return true;
     }
 
     /// <summary>현재 요청에 연결된 State의 정규화 시간만 사용한다.</summary>
@@ -170,7 +222,9 @@ public class PlayerCombatActions : MonoBehaviour
         if (blend) transition = comboTransitionSeconds;
         if (useThreeStageCombo && nextMmaStage == 2)
         {
-            bool started = BeginAction(CombatActionKind.MmaComboPunch, null, false, transition);
+            CombatActionKind finisher = CombatActionKind.MmaComboPunch;
+            if (UsesUppercutCombo) finisher = CombatActionKind.MmaUppercut;
+            bool started = BeginAction(finisher, null, false, transition);
             if (started) nextMmaStage = 0;
             return started;
         }
@@ -506,13 +560,15 @@ public class PlayerCombatActions : MonoBehaviour
             if (chainKnife && !StartKnifeAttack() && animator != null) animator.EndCombatAction();
             return true;
         }
-        if (IsMmaComboPunch)
+        if (IsMmaFinisher)
         {
             // 마지막 동작은 회복 구간을 생략하지 않는다. 예약은 버리고 다음 순환은 Jab부터 시작한다.
             nextMmaStage = 0;
             hasBufferedMmaAttack = false;
             lastMmaCompletedAt = Time.unscaledTime;
             mmaRecoveryUntil = Time.time + comboFinisherRecoverySeconds;
+            // 공격 재사용 제한과 별도로, 이동은 복싱 자세 복귀 블렌드가 끝나면 허용한다.
+            mmaMovementRecoveryUntil = Time.time + PlayerAnimatorController.MmaLocomotionBlendSeconds;
             EndAction(true, false, true, comboFinisherRecoverySeconds);
             return true;
         }
@@ -521,6 +577,8 @@ public class PlayerCombatActions : MonoBehaviour
             (!useRecoveryCombo || Time.unscaledTime <= bufferedMmaUntil);
         hasBufferedMmaAttack = false;
         if (mma) lastMmaCompletedAt = Time.unscaledTime;
+        if (mma && !chain && lockMovementDuringMmaCombo)
+            mmaMovementRecoveryUntil = Time.time + Mathf.Max(comboRecoverySeconds, PlayerAnimatorController.MmaLocomotionBlendSeconds);
         EndAction(!chain, chain, mma && useRecoveryCombo);
         // 이전 Relay와 예약을 먼저 종료한다. 다음 공격은 반드시 새 요청 번호와 스태미나 검사를 받는다.
         if (chain && !TryStartMmaPunch(true) && animator != null) animator.EndCombatAction();
@@ -602,14 +660,14 @@ public class PlayerCombatActions : MonoBehaviour
         UpdateKnifeActionTiming();
         if (!isRunning && (equipment == null || equipment.CurrentKind != PlayerEquipmentKind.Dagger ||
             controller == null || !controller.CanUseMelee)) ResetKnifeCombo();
-        if (useRecoveryCombo && isRunning && IsMmaPunch() && !IsMmaComboPunch && hasBufferedMmaAttack)
+        if (useRecoveryCombo && isRunning && IsMmaPunch() && !IsMmaFinisher && hasBufferedMmaAttack)
         {
             if (Time.unscaledTime > bufferedMmaUntil) hasBufferedMmaAttack = false;
             else
             {
                 float progress;
                 // 실제 타격을 소비한 뒤 회복 구간만 줄인다. 기존 완료 경로가 Relay와 요청을 먼저 정리한다.
-                if (hasConsumedHit && CanContinueAction && TryGetMmaProgress(out progress) && progress >= comboLinkNormalizedTime)
+                if (hasConsumedHit && CanContinueAction && TryGetMmaProgress(out progress) && progress >= CurrentMmaLinkTime())
                     ConsumeComplete(requestId);
             }
         }
